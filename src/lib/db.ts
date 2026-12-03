@@ -78,7 +78,7 @@ export function rowKey(r: TaskRow) {
     r.priority,
     (r.tags ?? []).map((t) => [t.label, t.color]),
     r.parent_id,
-    (r.attachments ?? []).map((a) => [a.id, a.name, a.size, a.type]),
+    (r.attachments ?? []).map((a) => [a.id, a.name, a.size, a.type, a.url ?? null]),
     time(r.completed_at),
   ])
 }

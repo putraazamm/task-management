@@ -244,14 +244,15 @@ function BoardApp({
   const saveTask = (id: string, draft: TaskDraft, column: ColumnId) => {
     const before = locate(board, id)?.task
     const kept = new Set(draft.attachments?.map((a) => a.id))
-    before?.attachments?.filter((a) => !kept.has(a.id)).forEach((a) => deleteFile(attachmentPath(id, a.id)))
+    // Links have no stored file; only files need deleting.
+    before?.attachments?.filter((a) => !kept.has(a.id) && !a.url).forEach((a) => deleteFile(attachmentPath(id, a.id)))
     setBoard((prev) => upsertTask(prev, { ...draft, id }, column))
     setModal({ kind: 'view', id })
     reveal(draft.dueAt)
   }
 
   const deleteTask = (id: string) => {
-    locate(board, id)?.task.attachments?.forEach((a) => deleteFile(attachmentPath(id, a.id)))
+    locate(board, id)?.task.attachments?.filter((a) => !a.url).forEach((a) => deleteFile(attachmentPath(id, a.id)))
     setBoard((prev) => removeTask(prev, id))
     setModal(null)
   }

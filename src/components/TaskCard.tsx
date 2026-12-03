@@ -39,6 +39,12 @@ export const PaperclipIcon = ({ className = 'size-3' }: { className?: string }) 
   </svg>
 )
 
+export const LinkIcon = ({ className = 'size-3' }: { className?: string }) => (
+  <svg viewBox="0 0 20 20" className={className} fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+    <path d="M8.5 11.5a3.5 3.5 0 0 0 5 0l2.5-2.5a3.5 3.5 0 0 0-5-5l-1 1M11.5 8.5a3.5 3.5 0 0 0-5 0L4 11a3.5 3.5 0 0 0 5 5l1-1" />
+  </svg>
+)
+
 export const SubtaskIcon = ({ className = 'size-3' }: { className?: string }) => (
   <svg viewBox="0 0 16 16" className={className} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
     <path d="M4 2.5v7a2 2 0 0 0 2 2h6M9.5 9l2.5 2.5L9.5 14" />

@@ -19,9 +19,12 @@ export interface Tag {
 
 export interface Attachment {
   id: string
+  /** File name, or the title of a link */
   name: string
   size: number
   type: string
+  /** Present for link attachments (no file in storage) */
+  url?: string
 }
 
 export interface Task {
