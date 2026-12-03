@@ -75,7 +75,7 @@ export function TaskCardView({ task, carried }: { task: Task; carried?: boolean 
         )}
         <p>
           Assignee: {memberName(task.assigneeId)} <span className="text-ink-3">|</span> Assigner:{' '}
-          {memberName(task.assignerId)}
+          {memberName(task.assignerId, 'Former teammate')}
         </p>
       </div>
       <div className="mt-2 flex items-end justify-between gap-2">

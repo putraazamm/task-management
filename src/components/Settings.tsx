@@ -283,14 +283,14 @@ function PasswordSection() {
 }
 
 function TeamSection() {
-  const { members, me, createMember, resetMemberPassword, setRole } = useAccount()
+  const { members, me, createMember, resetMemberPassword, removeMember, setRole } = useAccount()
   const [name, setName] = useState('')
   const [email, setEmail] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   /** One-time credentials to hand over to a teammate */
   const [issued, setIssued] = useState<{ name: string; email: string; password: string; reset?: boolean } | null>(null)
-  const [confirmReset, setConfirmReset] = useState<string | null>(null)
+  const [confirm, setConfirm] = useState<{ id: string; kind: 'reset' | 'remove' } | null>(null)
 
   const add = async (e: FormEvent) => {
     e.preventDefault()
@@ -310,13 +310,24 @@ function TeamSection() {
   }
 
   const reset = async (m: Member) => {
-    setConfirmReset(null)
+    setConfirm(null)
     setError('')
     try {
       const res = await resetMemberPassword(m.id)
       setIssued({ name: m.name, email: m.email ?? '', password: res.tempPassword, reset: true })
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Couldn’t reset password.')
+    }
+  }
+
+  const remove = async (m: Member) => {
+    setConfirm(null)
+    setError('')
+    try {
+      await removeMember(m.id)
+      toast(`${m.name} was removed`)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Couldn’t remove teammate.')
     }
   }
 
@@ -331,7 +342,7 @@ function TeamSection() {
 
   const copyCredentials = async () => {
     if (!issued) return
-    const text = `Task board: ${location.origin}\nEmail: ${issued.email}\nTemporary password: ${issued.password}\n(Change it in Settings after signing in.)`
+    const text = `Taskie: ${location.origin}\nEmail: ${issued.email}\nTemporary password: ${issued.password}\n(Change it in Settings after signing in.)`
     toast((await copyText(text)) ? 'Sign-in details copied' : 'Couldn’t copy')
   }
 
@@ -339,7 +350,7 @@ function TeamSection() {
     <Section title="Team" footer="Only admins see this. Teammates sign in with the email and temporary password you give them, then change it in Settings.">
       <Group>
         {members.map((m) => (
-          <div key={m.id} className="flex min-h-14 items-center gap-3 px-4 py-2">
+          <div key={m.id} className="flex min-h-14 flex-wrap items-center gap-x-3 gap-y-1.5 px-4 py-2.5">
             <Avatar member={m} size={32} />
             <div className="min-w-0 flex-1">
               <p className="truncate text-[15px]">
@@ -349,17 +360,24 @@ function TeamSection() {
             </div>
             {m.id === me.id ? (
               <span className="text-[13px] text-ink-2">Admin</span>
-            ) : confirmReset === m.id ? (
-              <span className="flex shrink-0 items-center gap-2 text-[13px]">
-                <button type="button" onClick={() => reset(m)} className="text-[var(--p-high)] hover:underline">
-                  Reset
+            ) : confirm?.id === m.id ? (
+              <span className="flex w-full shrink-0 items-center justify-end gap-3 text-[13px] sm:w-auto">
+                <span className="text-ink-2">
+                  {confirm.kind === 'remove' ? `Remove ${m.name}? Their tasks stay, unassigned.` : 'Issue a new temporary password?'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => (confirm.kind === 'remove' ? remove(m) : reset(m))}
+                  className="font-medium text-[var(--p-high)] hover:underline"
+                >
+                  {confirm.kind === 'remove' ? 'Remove' : 'Reset'}
                 </button>
-                <button type="button" onClick={() => setConfirmReset(null)} className="text-ink-2 hover:underline">
-                  Keep
+                <button type="button" onClick={() => setConfirm(null)} className="text-ink-2 hover:underline">
+                  Cancel
                 </button>
               </span>
             ) : (
-              <span className="flex shrink-0 items-center gap-1">
+              <span className="flex w-full shrink-0 items-center justify-end gap-1 sm:w-auto">
                 <button
                   type="button"
                   onClick={() => toggleRole(m)}
@@ -370,10 +388,17 @@ function TeamSection() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setConfirmReset(m.id)}
+                  onClick={() => setConfirm({ id: m.id, kind: 'reset' })}
                   className="rounded-full px-2.5 py-1 text-[12px] text-accent transition-colors hover:bg-control-hover"
                 >
                   Reset password
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirm({ id: m.id, kind: 'remove' })}
+                  className="rounded-full px-2.5 py-1 text-[12px] text-[var(--p-high)] transition-colors hover:bg-control-hover"
+                >
+                  Remove
                 </button>
               </span>
             )}

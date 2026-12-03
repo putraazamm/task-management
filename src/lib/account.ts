@@ -49,11 +49,17 @@ export function useAccountState(session: Session) {
       supabase.from('profiles').select(PROFILE_COLUMNS).order('name'),
       supabase.from('org_settings').select('company, department').single(),
     ])
+    // Removed from the team: the profile list no longer includes us (and org settings are hidden).
+    if (!p.error && !p.data.some((m) => m.id === userId)) {
+      setLoadError(false)
+      setMembers(p.data as Member[])
+      return
+    }
     if (p.error || o.error) return setLoadError(true)
     setLoadError(false)
     setMembers(p.data.map((m) => ({ ...m, avatar: m.avatar ?? undefined, email: m.email ?? undefined })) as Member[])
     setOrg(o.data)
-  }, [])
+  }, [userId])
 
   useEffect(() => {
     load()
@@ -87,7 +93,8 @@ export function useAccountState(session: Session) {
       members: members ?? [],
       org: org as Org,
       member: byId,
-      memberName: (id: string) => (id ? (byId(id)?.name ?? 'Former teammate') : 'Unassigned'),
+      /** Name for a member id; `emptyLabel` when the id is blank (e.g. their account was removed). */
+      memberName: (id: string, emptyLabel = 'Unassigned') => (id ? (byId(id)?.name ?? 'Former teammate') : emptyLabel),
 
       updateMe: async (patch: Partial<Pick<Member, 'name' | 'avatar'>>) => {
         const changes: { name?: string; avatar?: string | null } = {}
@@ -131,6 +138,15 @@ export function useAccountState(session: Session) {
         })
         if (error) throw new Error(await functionError(error, 'Couldn’t reset password.'))
         return data as { tempPassword: string }
+      },
+
+      /** Admin: delete a teammate's account. Their tasks stay on the board, unassigned. */
+      removeMember: async (memberId: string) => {
+        const { error } = await supabase.functions.invoke('manage-members', {
+          body: { action: 'remove', userId: memberId },
+        })
+        if (error) throw new Error(await functionError(error, 'Couldn’t remove teammate.'))
+        await load()
       },
 
       changePassword: async (current: string, next: string) => {

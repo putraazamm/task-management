@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { MotionConfig, motion } from 'motion/react'
+import { AnimatePresence, MotionConfig, motion } from 'motion/react'
 import type { ColumnId, Priority, Tag, Task, ViewMode } from './types'
 import { COLUMNS } from './types'
 import { AccountContext, useAccountState, useSession, type Account } from './lib/account'
@@ -18,6 +18,7 @@ import { TaskDetail } from './components/TaskDetail'
 import { Toaster, toast } from './components/Toaster'
 import { SettingsPanel } from './components/Settings'
 import { Login, Splash } from './components/Login'
+import { WelcomeIntro, consumeIntroFlag } from './components/WelcomeIntro'
 import type { Session } from '@supabase/supabase-js'
 
 const PRIORITY_RANK: Record<Priority, number> = { high: 0, medium: 1, low: 2 }
@@ -39,24 +40,56 @@ type Modal =
 export default function App() {
   const [theme, setTheme] = useTheme()
   const { session, loading } = useSession()
+  // Welcome intro after signing in (flag survives the Google redirect).
+  const [intro, setIntro] = useState(consumeIntroFlag)
+  const [boardReady, setBoardReady] = useState(false)
+  const onIntroDone = useCallback(() => setIntro(false), [])
+  const onBoardReady = useCallback(() => setBoardReady(true), [])
+  const onSigningIn = useCallback((on: boolean) => {
+    setBoardReady(false)
+    setIntro(on)
+  }, [])
 
   return (
     <MotionConfig reducedMotion="user">
-      {loading ? <Splash /> : session ? <SignedIn key={session.user.id} session={session} theme={theme} onTheme={setTheme} /> : <Login />}
+      {loading ? (
+        <Splash />
+      ) : session ? (
+        <SignedIn key={session.user.id} session={session} theme={theme} onTheme={setTheme} onReady={onBoardReady} />
+      ) : (
+        <Login onSigningIn={onSigningIn} />
+      )}
+      <AnimatePresence>
+        {intro && session && <WelcomeIntro key="intro" ready={boardReady} onDone={onIntroDone} />}
+      </AnimatePresence>
       <Toaster />
     </MotionConfig>
   )
 }
 
-function SignedIn({ session, theme, onTheme }: { session: Session; theme: ThemePref; onTheme: (t: ThemePref) => void }) {
+function SignedIn({
+  session,
+  theme,
+  onTheme,
+  onReady,
+}: {
+  session: Session
+  theme: ThemePref
+  onTheme: (t: ThemePref) => void
+  onReady: () => void
+}) {
   const account = useAccountState(session)
+  const blocked = account.missingProfile || account.loadError
+  useEffect(() => {
+    if (blocked) onReady()
+  }, [blocked, onReady])
 
   if (account.missingProfile || account.loadError) {
     return (
       <div className="grid min-h-dvh place-items-center px-6 text-center">
         <div>
           <p className="text-[17px]">
-            {account.loadError ? 'Couldn’t load your team. Check your connection.' : 'Your account isn’t set up on this board yet.'}
+            {account.loadError ? 'Couldn’t load your team. Check your connection.' : 'You no longer have access to this board. Ask an admin if this is a mistake.'}
           </p>
           <button type="button" onClick={() => (account.loadError ? location.reload() : account.signOut())} className="mt-4 text-accent hover:underline">
             {account.loadError ? 'Try again' : 'Sign out'}
@@ -69,14 +102,27 @@ function SignedIn({ session, theme, onTheme }: { session: Session; theme: ThemeP
 
   return (
     <AccountContext.Provider value={account}>
-      <BoardApp account={account} theme={theme} setTheme={onTheme} />
+      <BoardApp account={account} theme={theme} setTheme={onTheme} onReady={onReady} />
     </AccountContext.Provider>
   )
 }
 
-function BoardApp({ account, theme, setTheme }: { account: Account; theme: ThemePref; setTheme: (t: ThemePref) => void }) {
+function BoardApp({
+  account,
+  theme,
+  setTheme,
+  onReady,
+}: {
+  account: Account
+  theme: ThemePref
+  setTheme: (t: ThemePref) => void
+  onReady: () => void
+}) {
   const [draggingId, setDraggingId] = useState<string | null>(null)
   const { board, setBoard, loaded } = useBoard(draggingId !== null)
+  useEffect(() => {
+    if (loaded) onReady()
+  }, [loaded, onReady])
   const [modal, setModal] = useState<Modal>(null)
   const [sortMode, setSortMode] = useState<SortMode | null>(null)
   const scrollToColumnRef = useRef<((id: ColumnId) => void) | null>(null)

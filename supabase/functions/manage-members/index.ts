@@ -1,6 +1,7 @@
 // Admin-only account management for the invite-only task board.
 //   POST { action: "create", email, name }  -> creates a teammate with a temporary password
 //   POST { action: "reset", userId }        -> issues a new temporary password
+//   POST { action: "remove", userId }       -> deletes the teammate's account (tasks are kept)
 // The temporary password is returned once so the admin can pass it on; the
 // teammate changes it in Settings. (No email needed, so it works without SMTP.)
 import { createClient } from 'npm:@supabase/supabase-js@2'
@@ -76,6 +77,16 @@ Deno.serve(async (req) => {
     const { error } = await admin.auth.admin.updateUserById(body.userId, { password })
     if (error) return json({ error: error.message }, 400)
     return json({ tempPassword: password })
+  }
+
+  if (body.action === 'remove') {
+    if (!body.userId) return json({ error: 'Missing teammate' }, 400)
+    if (body.userId === caller.user.id) return json({ error: 'You can’t remove yourself' }, 400)
+    // Deleting the auth user cascades to their profile; their tasks stay,
+    // with assignee/assigner set to null. Access ends at once (RLS requires a profile).
+    const { error } = await admin.auth.admin.deleteUser(body.userId)
+    if (error) return json({ error: error.message }, 400)
+    return json({ removed: true })
   }
 
   return json({ error: 'Unknown action' }, 400)

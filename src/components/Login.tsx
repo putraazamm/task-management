@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { googleEnabled, supabase } from '../lib/supabase'
+import { markIntroForRedirect } from './WelcomeIntro'
 
 /** Error passed back in the URL after a Google sign-in was refused. */
 function oauthError() {
@@ -13,7 +14,8 @@ function oauthError() {
     : desc
 }
 
-export function Login() {
+/** `onSigningIn(true)` arms the welcome intro; it only shows once a session exists. */
+export function Login({ onSigningIn }: { onSigningIn: (on: boolean) => void }) {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [error, setError] = useState<string | null>(oauthError)
@@ -24,15 +26,18 @@ export function Login() {
     e.preventDefault()
     setBusy(true)
     setError(null)
+    onSigningIn(true)
     const { error } = await supabase.auth.signInWithPassword({ email: email.trim(), password })
     setBusy(false)
     if (error) {
+      onSigningIn(false)
       setError(/invalid/i.test(error.message) ? 'Email or password is incorrect.' : error.message)
     }
   }
 
   const google = async () => {
     setError(null)
+    markIntroForRedirect()
     const { error } = await supabase.auth.signInWithOAuth({
       provider: 'google',
       options: { redirectTo: location.origin + location.pathname },
@@ -50,7 +55,7 @@ export function Login() {
       >
         <div className="mb-8 flex flex-col items-center text-center">
           <img src="/favicon.svg" alt="" className="mb-4 size-16 rounded-[18px] shadow-[var(--shadow-lift)]" />
-          <h1 className="text-[28px] font-semibold tracking-[-0.02em]">Tasks</h1>
+          <h1 className="text-[28px] font-semibold tracking-[-0.02em]">Taskie</h1>
           <p className="mt-1 text-[15px] text-ink-2">Sign in to your team’s board</p>
         </div>
 

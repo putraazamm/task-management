@@ -37,10 +37,10 @@ interface Props {
 export function TaskDetail({ task, column, board, range, onEdit, onClose, onOpenTask, onDelete, initialPreview }: Props) {
   const [confirmDelete, setConfirmDelete] = useState(false)
   const { member, memberName, me } = useAccount()
-  const person = (id: string) => (
+  const person = (id: string, emptyLabel?: string) => (
     <span className="flex items-center justify-end gap-2">
       <Avatar member={member(id)} size={22} />
-      {memberName(id)}
+      {memberName(id, emptyLabel)}
       {id === me.id && <span className="text-ink-3">(You)</span>}
     </span>
   )
@@ -78,7 +78,7 @@ export function TaskDetail({ task, column, board, range, onEdit, onClose, onOpen
       {/* Properties */}
       <Group className="mt-5">
         <Row label="Assignee">{person(task.assigneeId)}</Row>
-        <Row label="Assigner">{person(task.assignerId)}</Row>
+        <Row label="Assigner">{person(task.assignerId, 'Former teammate')}</Row>
         <Row label="Due date">
           {task.dueAt ? (
             <span className={clsx(overdue && 'text-[var(--p-high)]')}>{formatDue(task.dueAt)}</span>
