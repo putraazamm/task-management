@@ -3,14 +3,14 @@ import { createPortal } from 'react-dom'
 import { AnimatePresence, motion, type PanInfo } from 'motion/react'
 import clsx from 'clsx'
 import type { Attachment } from '../types'
-import { formatSize, getFile } from '../lib/attachments'
+import { attachmentPath, formatSize, getFile } from '../lib/attachments'
 import { useMediaQuery } from '../lib/useMediaQuery'
 import { PaperclipIcon } from './TaskCard'
 import { copyText, toast } from './Toaster'
 
 // ---------- helpers ----------
 
-export function useBlobUrl(id: string) {
+export function useBlobUrl(path: string) {
   const [state, setState] = useState<{ url: string | null; blob: Blob | null; missing: boolean }>({
     url: null,
     blob: null,
@@ -19,7 +19,7 @@ export function useBlobUrl(id: string) {
   useEffect(() => {
     let url: string | null = null
     let cancelled = false
-    getFile(id)
+    getFile(path)
       .then((blob) => {
         if (cancelled) return
         if (!blob) return setState({ url: null, blob: null, missing: true })
@@ -31,7 +31,7 @@ export function useBlobUrl(id: string) {
       cancelled = true
       if (url) URL.revokeObjectURL(url)
     }
-  }, [id])
+  }, [path])
   return state
 }
 
@@ -125,7 +125,7 @@ function AttachmentTile({
   attachment: Attachment
   onView: () => void
 }) {
-  const { url, missing } = useBlobUrl(a.id)
+  const { url, missing } = useBlobUrl(attachmentPath(taskId, a.id))
   const [menuOpen, setMenuOpen] = useState(false)
   const tileRef = useRef<HTMLButtonElement>(null)
   const isImage = kindOf(a) === 'image'
@@ -363,7 +363,7 @@ export function AttachmentViewer({
 }
 
 function ViewerBody({ attachment: a, taskId, onClose }: { attachment: Attachment; taskId: string; onClose: () => void }) {
-  const { url, blob, missing } = useBlobUrl(a.id)
+  const { url, blob, missing } = useBlobUrl(attachmentPath(taskId, a.id))
   const kind = kindOf(a)
   const [text, setText] = useState<string | null>(null)
 

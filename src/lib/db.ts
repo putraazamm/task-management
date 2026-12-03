@@ -20,13 +20,13 @@ export interface TaskRow {
   completed_at: string | null
 }
 
-export function toRow(task: Task, status: ColumnId, position: number): TaskRow {
+export function toRow(task: Task, status: ColumnId): TaskRow {
   return {
     id: task.id,
     title: task.title,
     description: task.description ?? null,
     status,
-    position,
+    position: task.position ?? 0,
     assignee_id: task.assigneeId || null,
     assigner_id: task.assignerId || null,
     due_at: task.dueAt ?? null,
@@ -55,6 +55,7 @@ export function fromRow(r: TaskRow): { task: Task; status: ColumnId; position: n
       attachments: r.attachments ?? [],
       createdAt: r.created_at,
       completedAt: r.completed_at ?? undefined,
+      position: r.position,
     },
   }
 }
@@ -82,11 +83,78 @@ export function rowKey(r: TaskRow) {
   ])
 }
 
-/** Every task as a row, with position = its index in the column. */
+/** Every task as a row. */
 export function boardRows(board: Board): Map<string, TaskRow> {
   const rows = new Map<string, TaskRow>()
-  for (const c of COLUMNS) board[c.id].forEach((t, i) => rows.set(t.id, toRow(t, c.id, i)))
+  for (const c of COLUMNS) for (const t of board[c.id]) rows.set(t.id, toRow(t, c.id))
   return rows
+}
+
+/** Indices of the longest strictly increasing run of known positions (kept as-is). */
+function keptIndices(col: Task[]): Set<number> {
+  const idx: number[] = [] // indices with a known position
+  col.forEach((t, i) => t.position !== undefined && idx.push(i))
+  const len = idx.map(() => 1)
+  const prevOf = idx.map(() => -1)
+  for (let a = 0; a < idx.length; a++) {
+    for (let b = 0; b < a; b++) {
+      if (col[idx[b]].position! < col[idx[a]].position! && len[b] + 1 > len[a]) {
+        len[a] = len[b] + 1
+        prevOf[a] = b
+      }
+    }
+  }
+  const keep = new Set<number>()
+  let k = len.length ? len.indexOf(Math.max(...len)) : -1
+  while (k !== -1) {
+    keep.add(idx[k])
+    k = prevOf[k]
+  }
+  return keep
+}
+
+/**
+ * Give out-of-order cards a position between their neighbours, leaving every
+ * other card untouched (usually only the card you just moved changes).
+ * People see different subsets of the board, so renumbering whole columns
+ * would make clients overwrite each other.
+ */
+export function reposition(board: Board): Board {
+  let out: Board | null = null
+  for (const c of COLUMNS) {
+    const col = board[c.id]
+    const keep = keptIndices(col)
+    if (keep.size === col.length) continue
+    const copy = [...col]
+    let i = 0
+    while (i < col.length) {
+      if (keep.has(i)) {
+        i++
+        continue
+      }
+      // A run of cards that need new positions: [i, j)
+      let j = i
+      while (j < col.length && !keep.has(j)) j++
+      const before = i > 0 ? copy[i - 1].position! : undefined
+      const after = j < col.length ? copy[j].position! : undefined
+      const n = j - i
+      for (let m = 1; m <= n; m++) {
+        const pos =
+          before !== undefined && after !== undefined
+            ? before + ((after - before) * m) / (n + 1)
+            : before !== undefined
+              ? before + m
+              : after !== undefined
+                ? after - (n + 1 - m)
+                : m - 1
+        copy[i + m - 1] = { ...col[i + m - 1], position: pos }
+      }
+      i = j
+    }
+    out ??= { ...board }
+    out[c.id] = copy
+  }
+  return out ?? board
 }
 
 export function boardFromRows(rows: TaskRow[]): Board {

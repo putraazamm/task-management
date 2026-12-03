@@ -113,10 +113,12 @@ export const SortableTaskCard = memo(function SortableTaskCard({
   index: number
   carried: boolean
 }) {
-  const { openTask } = useBoardCtx()
+  const { openTask, canMove } = useBoardCtx()
+  const locked = !canMove(task)
   const { setNodeRef, attributes, listeners, transform, transition, isDragging } = useSortable({
     id: task.id,
     data: { type: 'task' },
+    disabled: locked,
   })
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
@@ -138,8 +140,10 @@ export const SortableTaskCard = memo(function SortableTaskCard({
       {...listeners}
       onKeyDown={onKeyDown}
       onClick={() => !justDragged() && openTask(task.id)}
-      aria-roledescription="Draggable task"
-      aria-label={`${task.title}. Press Enter to open, Space to move.`}
+      // Locked cards can't be dragged but still open, so don't announce them as disabled.
+      aria-disabled={false}
+      aria-roledescription={locked ? 'Task' : 'Draggable task'}
+      aria-label={`${task.title}. Press Enter to open${locked ? '' : ', Space to move'}.`}
     >
       <motion.div
         initial={{ opacity: 0, y: 10, scale: 0.97 }}
@@ -150,7 +154,7 @@ export const SortableTaskCard = memo(function SortableTaskCard({
           damping: 30,
           delay: Math.min(index, 8) * 0.035,
         }}
-        className="relative cursor-pointer active:cursor-grabbing"
+        className={clsx('relative cursor-pointer', !locked && 'active:cursor-grabbing')}
       >
         <div
           className={clsx(

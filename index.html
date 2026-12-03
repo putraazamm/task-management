@@ -5,12 +5,15 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#ffffff" />
     <script>
-      // Apply the saved theme before first paint (no light/dark flash).
+      // Apply the saved theme and background before first paint (no flash).
       (function () {
         var pref = 'system'
         try { pref = localStorage.getItem('tasks.theme') || 'system' } catch (e) {}
         var dark = pref === 'dark' || (pref !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches)
         document.documentElement.dataset.theme = dark ? 'dark' : 'light'
+        var bg = 'blank'
+        try { bg = localStorage.getItem('taskie.background') || 'blank' } catch (e) {}
+        document.documentElement.dataset.bg = bg
       })()
     </script>
     <meta name="apple-mobile-web-app-capable" content="yes" />

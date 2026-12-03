@@ -2,7 +2,7 @@ import { useId, useRef, useState, type FormEvent, type KeyboardEvent, type React
 import { AnimatePresence, motion } from 'motion/react'
 import clsx from 'clsx'
 import { COLUMNS, type Attachment, type ColumnId, type Priority, type Tag, type TagColor, type Task } from '../types'
-import { formatSize, putFile } from '../lib/attachments'
+import { attachmentPath, formatSize, putFile } from '../lib/attachments'
 import { CloseButton } from './Sheet'
 import { useAccount } from '../lib/account'
 import { PRIORITY_COLOR, PaperclipIcon, TagChip } from './TaskCard'
@@ -14,9 +14,13 @@ export type TaskDraft = Omit<Task, 'id'>
 
 interface Props {
   mode: 'create' | 'edit'
+  /** Id of the task (pre-generated for new tasks, so files can be stored under it) */
+  taskId: string
   initial?: Task
   initialColumn: ColumnId
   knownTags: Tag[]
+  /** Pre-selected assignee for new tasks (admins viewing a teammate's board) */
+  defaultAssigneeId?: string
   /** Tasks that can be chosen as a parent */
   parentOptions: Task[]
   onSubmit: (draft: TaskDraft, column: ColumnId) => void
@@ -39,8 +43,10 @@ interface PendingFile {
 
 export function TaskForm({
   mode,
+  taskId,
   initial,
   initialColumn,
+  defaultAssigneeId,
   knownTags,
   parentOptions,
   onSubmit,
@@ -49,8 +55,8 @@ export function TaskForm({
 }: Props) {
   const [title, setTitle] = useState(initial?.title ?? '')
   const [description, setDescription] = useState(initial?.description ?? '')
-  const { me, members } = useAccount()
-  const [assigneeId, setAssigneeId] = useState(initial?.assigneeId ?? me.id)
+  const { me, members, isAdmin } = useAccount()
+  const [assigneeId, setAssigneeId] = useState(initial?.assigneeId ?? defaultAssigneeId ?? me.id)
   const [due, setDue] = useState(toLocalInput(initial?.dueAt))
   const [priority, setPriority] = useState<Priority>(initial?.priority ?? 'medium')
   const [column, setColumn] = useState<ColumnId>(initialColumn)
@@ -108,7 +114,7 @@ export function TaskForm({
     setSaving(true)
     try {
       // Store newly added files first, so the task never points at a missing file.
-      await Promise.all(files.filter((f) => f.file).map((f) => putFile(f.meta.id, f.file!)))
+      await Promise.all(files.filter((f) => f.file).map((f) => putFile(attachmentPath(taskId, f.meta.id), f.file!)))
     } catch {
       setFileError('Couldn’t upload attachments. Check your connection and try again.')
       setSaving(false)
@@ -171,8 +177,15 @@ export function TaskForm({
 
         <Field label="Assignee" chevron>
           {(id) => (
-            <select id={id} value={assigneeId} onChange={(e) => setAssigneeId(e.target.value)} className={selectCls}>
-              {members.map((m) => (
+            <select
+              id={id}
+              value={assigneeId}
+              onChange={(e) => setAssigneeId(e.target.value)}
+              disabled={!isAdmin}
+              title={isAdmin ? undefined : 'Only admins can assign tasks to others'}
+              className={clsx(selectCls, !isAdmin && 'cursor-default opacity-100')}
+            >
+              {(isAdmin ? members : members.filter((m) => m.id === me.id)).map((m) => (
                 <option key={m.id} value={m.id}>
                   {m.id === me.id ? `${m.name} (You)` : m.name}
                 </option>

@@ -41,6 +41,8 @@ export interface Task {
   createdAt?: string
   /** Set when the task enters Done, cleared when it leaves */
   completedAt?: string
+  /** Order within its column (fractional; only moved cards get a new value) */
+  position?: number
 }
 
 export const emptyBoard = (): Board => ({ backlog: [], todo: [], in_progress: [], review: [], done: [] })

@@ -4,22 +4,25 @@ import { supabase } from './supabase'
 
 const BUCKET = 'attachments'
 
-export async function putFile(id: string, file: Blob) {
-  const { error } = await supabase.storage.from(BUCKET).upload(id, file, {
+/** Files are stored per task, so storage rules can check who may see the task. */
+export const attachmentPath = (taskId: string, fileId: string) => `${taskId}/${fileId}`
+
+export async function putFile(path: string, file: Blob) {
+  const { error } = await supabase.storage.from(BUCKET).upload(path, file, {
     contentType: file.type || 'application/octet-stream',
     upsert: false,
   })
   if (error) throw error
 }
 
-export async function getFile(id: string): Promise<Blob | undefined> {
-  const { data, error } = await supabase.storage.from(BUCKET).download(id)
+export async function getFile(path: string): Promise<Blob | undefined> {
+  const { data, error } = await supabase.storage.from(BUCKET).download(path)
   if (error) return undefined
   return data
 }
 
-export async function deleteFile(id: string) {
-  await supabase.storage.from(BUCKET).remove([id])
+export async function deleteFile(path: string) {
+  await supabase.storage.from(BUCKET).remove([path])
 }
 
 export function formatSize(bytes: number) {

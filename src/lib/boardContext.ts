@@ -1,10 +1,13 @@
 import { createContext, useContext } from 'react'
 import type { Range } from './range'
+import type { Task } from '../types'
 
 export interface BoardCtx {
   openTask: (id: string) => void
   range: Range
   subtasks: Map<string, { done: number; total: number }>
+  /** May the signed-in person drag this card? */
+  canMove: (task: Task) => boolean
 }
 
 export const BoardContext = createContext<BoardCtx | null>(null)
