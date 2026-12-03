@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { MotionConfig, motion } from 'motion/react'
+import { AnimatePresence, MotionConfig, motion } from 'motion/react'
 import type { ColumnId, Priority, Tag, Task, ViewMode } from './types'
 import { COLUMNS } from './types'
-import { AccountContext, useAccountState } from './lib/account'
-import { useTheme } from './lib/theme'
-import { useBoard, usePersistBoard } from './lib/useBoard'
+import { AccountContext, useAccountState, useSession, type Account } from './lib/account'
+import { useTheme, type ThemePref } from './lib/theme'
+import { useBoard } from './lib/useBoard'
 import { filterBoard, getRange, rangeLabel, shiftAnchor } from './lib/range'
 import { allTasks, locate, removeTask, subtaskStats, upsertTask } from './lib/boardOps'
 import { deleteFile } from './lib/attachments'
@@ -17,6 +17,9 @@ import { TaskForm, type TaskDraft } from './components/TaskForm'
 import { TaskDetail } from './components/TaskDetail'
 import { Toaster, toast } from './components/Toaster'
 import { SettingsPanel } from './components/Settings'
+import { Login, Splash } from './components/Login'
+import { WelcomeIntro, consumeIntroFlag } from './components/WelcomeIntro'
+import type { Session } from '@supabase/supabase-js'
 
 const PRIORITY_RANK: Record<Priority, number> = { high: 0, medium: 1, low: 2 }
 const dueTime = (t: Task) => (t.dueAt ? new Date(t.dueAt).getTime() : Infinity)
@@ -33,11 +36,93 @@ type Modal =
   | { kind: 'edit'; id: string }
   | null
 
+/** Sign-in gate: login screen → loading → board. */
 export default function App() {
-  const [board, setBoard] = useBoard()
-  const account = useAccountState()
   const [theme, setTheme] = useTheme()
+  const { session, loading } = useSession()
+  // Welcome intro after signing in (flag survives the Google redirect).
+  const [intro, setIntro] = useState(consumeIntroFlag)
+  const [boardReady, setBoardReady] = useState(false)
+  const onIntroDone = useCallback(() => setIntro(false), [])
+  const onBoardReady = useCallback(() => setBoardReady(true), [])
+  const onSigningIn = useCallback((on: boolean) => {
+    setBoardReady(false)
+    setIntro(on)
+  }, [])
+
+  return (
+    <MotionConfig reducedMotion="user">
+      {loading ? (
+        <Splash />
+      ) : session ? (
+        <SignedIn key={session.user.id} session={session} theme={theme} onTheme={setTheme} onReady={onBoardReady} />
+      ) : (
+        <Login onSigningIn={onSigningIn} />
+      )}
+      <AnimatePresence>
+        {intro && session && <WelcomeIntro key="intro" ready={boardReady} onDone={onIntroDone} />}
+      </AnimatePresence>
+      <Toaster />
+    </MotionConfig>
+  )
+}
+
+function SignedIn({
+  session,
+  theme,
+  onTheme,
+  onReady,
+}: {
+  session: Session
+  theme: ThemePref
+  onTheme: (t: ThemePref) => void
+  onReady: () => void
+}) {
+  const account = useAccountState(session)
+  const blocked = account.missingProfile || account.loadError
+  useEffect(() => {
+    if (blocked) onReady()
+  }, [blocked, onReady])
+
+  if (account.missingProfile || account.loadError) {
+    return (
+      <div className="grid min-h-dvh place-items-center px-6 text-center">
+        <div>
+          <p className="text-[17px]">
+            {account.loadError ? 'Couldn’t load your team. Check your connection.' : 'You no longer have access to this board. Ask an admin if this is a mistake.'}
+          </p>
+          <button type="button" onClick={() => (account.loadError ? location.reload() : account.signOut())} className="mt-4 text-accent hover:underline">
+            {account.loadError ? 'Try again' : 'Sign out'}
+          </button>
+        </div>
+      </div>
+    )
+  }
+  if (!account.ready) return <Splash />
+
+  return (
+    <AccountContext.Provider value={account}>
+      <BoardApp account={account} theme={theme} setTheme={onTheme} onReady={onReady} />
+    </AccountContext.Provider>
+  )
+}
+
+function BoardApp({
+  account,
+  theme,
+  setTheme,
+  onReady,
+}: {
+  account: Account
+  theme: ThemePref
+  setTheme: (t: ThemePref) => void
+  onReady: () => void
+}) {
   const [draggingId, setDraggingId] = useState<string | null>(null)
+  const { board, setBoard, loaded } = useBoard(draggingId !== null)
+  useEffect(() => {
+    if (loaded) onReady()
+  }, [loaded, onReady])
   const [modal, setModal] = useState<Modal>(null)
   const [sortMode, setSortMode] = useState<SortMode | null>(null)
   const scrollToColumnRef = useRef<((id: ColumnId) => void) | null>(null)
@@ -66,8 +151,6 @@ export default function App() {
     }
   }
 
-  usePersistBoard(board, draggingId !== null)
-
   const visible = useMemo(() => filterBoard(board, range, draggingId ?? undefined), [board, range, draggingId])
   const subtasks = useMemo(() => subtaskStats(board), [board])
 
@@ -95,6 +178,7 @@ export default function App() {
   // Deep link (?task=…&file=…) from "Copy link": open that task and preview the file.
   const [linkedPreview, setLinkedPreview] = useState<string | undefined>()
   useEffect(() => {
+    if (!loaded) return
     const params = new URLSearchParams(location.search)
     const taskId = params.get('task')
     if (!taskId) return
@@ -103,10 +187,10 @@ export default function App() {
       setModal({ kind: 'view', id: taskId })
       setLinkedPreview(params.get('file') ?? undefined)
     } else {
-      toast('That task isn’t available on this device yet')
+      toast('That task no longer exists')
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- run once on load
-  }, [])
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- run once, after tasks load
+  }, [loaded])
   // Forget the linked file once the window is closed (not on the initial render).
   const prevModal = useRef<Modal>(null)
   useEffect(() => {
@@ -155,9 +239,9 @@ export default function App() {
     onClose: closeModal,
   }
 
+  if (!loaded) return <Splash />
+
   return (
-    <MotionConfig reducedMotion="user">
-      <AccountContext.Provider value={account}>
       <BoardContext.Provider value={ctx}>
         <div className="flex h-dvh flex-col overflow-hidden">
           <Header
@@ -242,9 +326,6 @@ export default function App() {
             </SheetView>
           )}
         </Sheet>
-        <Toaster />
       </BoardContext.Provider>
-      </AccountContext.Provider>
-    </MotionConfig>
   )
 }

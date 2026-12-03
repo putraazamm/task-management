@@ -1,32 +1,26 @@
-// Attachment files live in IndexedDB for now (localStorage is too small for files).
-// In step 3 this module is swapped for Supabase Storage with the same API.
-const DB_NAME = 'tasks-attachments'
-const STORE = 'files'
+// Attachment files live in the private `attachments` bucket in Supabase Storage.
+// Only signed-in teammates can read or upload them (see the storage policies).
+import { supabase } from './supabase'
 
-let dbPromise: Promise<IDBDatabase> | null = null
+const BUCKET = 'attachments'
 
-function db() {
-  dbPromise ??= new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB_NAME, 1)
-    req.onupgradeneeded = () => req.result.createObjectStore(STORE)
-    req.onsuccess = () => resolve(req.result)
-    req.onerror = () => reject(req.error)
+export async function putFile(id: string, file: Blob) {
+  const { error } = await supabase.storage.from(BUCKET).upload(id, file, {
+    contentType: file.type || 'application/octet-stream',
+    upsert: false,
   })
-  return dbPromise
+  if (error) throw error
 }
 
-async function run<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest<T>) {
-  const d = await db()
-  return new Promise<T>((resolve, reject) => {
-    const req = fn(d.transaction(STORE, mode).objectStore(STORE))
-    req.onsuccess = () => resolve(req.result)
-    req.onerror = () => reject(req.error)
-  })
+export async function getFile(id: string): Promise<Blob | undefined> {
+  const { data, error } = await supabase.storage.from(BUCKET).download(id)
+  if (error) return undefined
+  return data
 }
 
-export const putFile = (id: string, file: Blob) => run('readwrite', (s) => s.put(file, id))
-export const getFile = (id: string) => run<Blob | undefined>('readonly', (s) => s.get(id))
-export const deleteFile = (id: string) => run('readwrite', (s) => s.delete(id)).catch(() => {})
+export async function deleteFile(id: string) {
+  await supabase.storage.from(BUCKET).remove([id])
+}
 
 export function formatSize(bytes: number) {
   if (bytes < 1024) return `${bytes} B`

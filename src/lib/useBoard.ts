@@ -1,45 +1,109 @@
-import { useEffect, useState } from 'react'
-import type { Board } from '../types'
-import { COLUMNS } from '../types'
-import { sampleBoard } from './sampleData'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import type { Board, ColumnId } from '../types'
+import { COLUMNS, emptyBoard } from '../types'
+import { supabase } from './supabase'
+import { boardFromRows, boardRows, fetchTasks, fromRow, rowKey, writeChanges, type TaskRow } from './db'
+import { toast } from '../components/Toaster'
 
-// Temporary local persistence until Supabase is wired up (step 3).
-const STORAGE_KEY = 'tasks.board.v3'
+type Remote = { type: 'upsert'; row: TaskRow } | { type: 'delete'; id: string }
 
-function load(): Board {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY)
-    if (raw) {
-      const parsed = JSON.parse(raw) as Board
-      if (COLUMNS.every((c) => Array.isArray(parsed[c.id]))) return parsed
-    }
-  } catch {
-    /* storage unavailable or corrupt — fall back to sample data */
+/** Insert/replace a task from the server, keeping the column ordered by position. */
+function applyRemote(board: Board, change: Remote): Board {
+  const id = change.type === 'delete' ? change.id : change.row.id
+  const next = {} as Board
+  for (const c of COLUMNS) next[c.id] = board[c.id].filter((t) => t.id !== id)
+  if (change.type === 'upsert') {
+    const { task, status, position } = fromRow(change.row)
+    const col = next[status as ColumnId]
+    if (!col) return next
+    // Every client writes position = index in the column.
+    col.splice(Math.min(Math.max(0, Math.round(position)), col.length), 0, task)
   }
-  return sampleBoard
+  return next
 }
 
-export function useBoard() {
-  const [board, setBoard] = useState<Board>(load)
-  return [board, setBoard] as const
-}
+/**
+ * The board, synced with Supabase:
+ * - loads all tasks, then listens for teammates' changes in real time
+ * - saves only what changed, and not while a card is mid-drag (`paused`)
+ */
+export function useBoard(paused: boolean) {
+  const [board, setBoardState] = useState<Board>(emptyBoard)
+  const [loaded, setLoaded] = useState(false)
+  /** What the server has, by task id → fingerprint */
+  const saved = useRef(new Map<string, string>())
+  const pending = useRef<Remote[]>([])
+  const pausedRef = useRef(paused)
+  pausedRef.current = paused
 
-/** Persist only when not mid-drag, so intermediate hover states aren't saved. */
-export function usePersistBoard(board: Board, paused: boolean) {
-  useEffect(() => {
-    if (paused) return
+  const load = useCallback(async () => {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(board))
+      const rows = await fetchTasks()
+      const b = boardFromRows(rows)
+      // Rows whose stored position differs from their index get normalised on the next save.
+      saved.current = new Map(rows.map((r) => [r.id, rowKey(r)]))
+      setBoardState(b)
+      setLoaded(true)
     } catch {
-      /* ignore */
+      toast('Couldn’t load tasks. Check your connection.')
     }
-  }, [board, paused])
-}
+  }, [])
 
-export function resetBoard() {
-  try {
-    localStorage.removeItem(STORAGE_KEY)
-  } catch {
-    /* ignore */
-  }
+  useEffect(() => {
+    load()
+    const channel = supabase
+      .channel('tasks-board')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'tasks' }, (payload) => {
+        const change: Remote =
+          payload.eventType === 'DELETE'
+            ? { type: 'delete', id: (payload.old as { id: string }).id }
+            : { type: 'upsert', row: payload.new as TaskRow }
+        // Skip echoes of our own saves.
+        if (change.type === 'upsert' && saved.current.get(change.row.id) === rowKey(change.row)) return
+        if (change.type === 'delete' && !saved.current.has(change.id)) return
+        if (pausedRef.current) {
+          pending.current.push(change)
+          return
+        }
+        if (change.type === 'delete') saved.current.delete(change.id)
+        else saved.current.set(change.row.id, rowKey(change.row))
+        setBoardState((b) => applyRemote(b, change))
+      })
+      .subscribe((status) => {
+        // Catch up on anything missed while disconnected.
+        if (status === 'SUBSCRIBED') load()
+      })
+    return () => {
+      supabase.removeChannel(channel)
+    }
+  }, [load])
+
+  // Apply teammates' changes that arrived mid-drag, once the card is dropped.
+  useEffect(() => {
+    if (paused || !pending.current.length) return
+    const changes = pending.current
+    pending.current = []
+    for (const c of changes) {
+      if (c.type === 'delete') saved.current.delete(c.id)
+      else saved.current.set(c.row.id, rowKey(c.row))
+    }
+    setBoardState((b) => changes.reduce(applyRemote, b))
+  }, [paused])
+
+  // Save local changes.
+  useEffect(() => {
+    if (!loaded || paused) return
+    const rows = boardRows(board)
+    const upserts = [...rows.values()].filter((r) => saved.current.get(r.id) !== rowKey(r))
+    const deletes = [...saved.current.keys()].filter((id) => !rows.has(id))
+    if (!upserts.length && !deletes.length) return
+    for (const r of upserts) saved.current.set(r.id, rowKey(r))
+    for (const id of deletes) saved.current.delete(id)
+    writeChanges(upserts, deletes).catch(() => {
+      toast('Couldn’t save your change. Reloading the board…')
+      load()
+    })
+  }, [board, loaded, paused, load])
+
+  return { board, setBoard: setBoardState, loaded }
 }
