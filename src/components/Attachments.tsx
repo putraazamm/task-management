@@ -151,7 +151,7 @@ function AttachmentTile({
         onClick={() => setMenuOpen(true)}
         aria-haspopup="menu"
         aria-expanded={menuOpen}
-        title={missing ? 'File not available on this device' : a.name}
+        title={missing ? 'File not found' : a.name}
         className={clsx(
           'group block w-full overflow-hidden rounded-2xl bg-field text-left shadow-[0_0_0_1px_var(--line)] transition-[transform,box-shadow] duration-200 active:scale-[0.98]',
           menuOpen && 'shadow-[0_0_0_2px_var(--accent)]',
@@ -376,7 +376,7 @@ function ViewerBody({ attachment: a, taskId, onClose }: { attachment: Attachment
   }
 
   let body: ReactNode
-  if (missing) body = <NoPreview a={a} message="This file isn’t available on this device." />
+  if (missing) body = <NoPreview a={a} message="This file couldn’t be found. It may have been removed." />
   else if (!url) body = null
   else if (kind === 'image')
     body = (

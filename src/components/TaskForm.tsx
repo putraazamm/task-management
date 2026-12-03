@@ -110,7 +110,7 @@ export function TaskForm({
       // Store newly added files first, so the task never points at a missing file.
       await Promise.all(files.filter((f) => f.file).map((f) => putFile(f.meta.id, f.file!)))
     } catch {
-      setFileError('Could not save attachments on this device.')
+      setFileError('Couldn’t upload attachments. Check your connection and try again.')
       setSaving(false)
       return
     }

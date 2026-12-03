@@ -1,82 +1,151 @@
-import { createContext, useCallback, useContext, useMemo, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
+import type { Session } from '@supabase/supabase-js'
+import { FunctionsHttpError } from '@supabase/supabase-js'
 import type { Member, Org, Role } from '../types'
-import { SIGNED_IN_ID, sampleMembers, sampleOrg } from './sampleData'
+import { supabase } from './supabase'
 
-// Local stand-in for the accounts that Supabase Auth + a `profiles` table will
-// provide in step 3. Admin-only rules here are UI rules; the real enforcement
-// will be database security policies, so a teammate can't bypass them.
-const STORAGE_KEY = 'tasks.account.v1'
+// ---------- session ----------
 
-interface Stored {
-  members: Member[]
-  org: Org
-  meId: string
-}
+export function useSession() {
+  const [session, setSession] = useState<Session | null>(null)
+  const [loading, setLoading] = useState(true)
 
-function load(): Stored {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY)
-    if (raw) {
-      const s = JSON.parse(raw) as Stored
-      if (Array.isArray(s.members) && s.org && s.meId) return s
-    }
-  } catch {
-    /* fall back to sample */
-  }
-  return { members: sampleMembers, org: sampleOrg, meId: SIGNED_IN_ID }
-}
-
-function save(s: Stored) {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(s))
-  } catch {
-    /* storage full or unavailable */
-  }
-}
-
-export class NotConnectedError extends Error {}
-
-export function useAccountState() {
-  const [state, setState] = useState<Stored>(load)
-
-  const update = useCallback((fn: (s: Stored) => Stored) => {
-    setState((prev) => {
-      const next = fn(prev)
-      save(next)
-      return next
+  useEffect(() => {
+    supabase.auth.getSession().then(({ data }) => {
+      setSession(data.session)
+      setLoading(false)
     })
+    const { data } = supabase.auth.onAuthStateChange((_event, s) => setSession(s))
+    return () => data.subscription.unsubscribe()
   }, [])
 
-  const me = state.members.find((m) => m.id === state.meId) ?? state.members[0]
-  const isAdmin = me.role === 'admin'
+  return { session, loading }
+}
 
-  return useMemo(
-    () => ({
-      me,
+// ---------- account (profiles + org settings) ----------
+
+const PROFILE_COLUMNS = 'id, name, email, role, avatar'
+
+async function functionError(error: unknown, fallback: string) {
+  if (error instanceof FunctionsHttpError) {
+    try {
+      const body = await error.context.json()
+      if (body?.error) return String(body.error)
+    } catch {
+      /* not JSON */
+    }
+  }
+  return fallback
+}
+
+export function useAccountState(session: Session) {
+  const [members, setMembers] = useState<Member[] | null>(null)
+  const [org, setOrg] = useState<Org | null>(null)
+  const [loadError, setLoadError] = useState(false)
+  const userId = session.user.id
+
+  const load = useCallback(async () => {
+    const [p, o] = await Promise.all([
+      supabase.from('profiles').select(PROFILE_COLUMNS).order('name'),
+      supabase.from('org_settings').select('company, department').single(),
+    ])
+    if (p.error || o.error) return setLoadError(true)
+    setLoadError(false)
+    setMembers(p.data.map((m) => ({ ...m, avatar: m.avatar ?? undefined, email: m.email ?? undefined })) as Member[])
+    setOrg(o.data)
+  }, [])
+
+  useEffect(() => {
+    load()
+    // Names, photos, roles and the company label update live for everyone.
+    const channel = supabase
+      .channel('account')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'profiles' }, load)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'org_settings' }, load)
+      .subscribe()
+    return () => {
+      supabase.removeChannel(channel)
+    }
+  }, [load])
+
+  const me = members?.find((m) => m.id === userId)
+  const isAdmin = me?.role === 'admin'
+  /** Users who signed in only with Google have no password yet. */
+  const hasPassword = session.user.identities?.some((i) => i.provider === 'email') ?? false
+
+  return useMemo(() => {
+    const byId = (id: string) => members?.find((m) => m.id === id)
+    return {
+      ready: !!me && !!org,
+      loadError,
+      /** Signed in, but no profile row (shouldn't happen; trigger creates it) */
+      missingProfile: !!members && !me,
+      me: me as Member,
       isAdmin,
-      members: state.members,
-      org: state.org,
-      memberName: (id: string) => state.members.find((m) => m.id === id)?.name ?? 'Unknown',
-      member: (id: string) => state.members.find((m) => m.id === id),
-      updateMe: (patch: Partial<Pick<Member, 'name' | 'avatar'>>) =>
-        update((s) => ({ ...s, members: s.members.map((m) => (m.id === s.meId ? { ...m, ...patch } : m)) })),
-      updateOrg: (patch: Partial<Org>) => {
+      hasPassword,
+      email: session.user.email ?? '',
+      members: members ?? [],
+      org: org as Org,
+      member: byId,
+      memberName: (id: string) => (id ? (byId(id)?.name ?? 'Former teammate') : 'Unassigned'),
+
+      updateMe: async (patch: Partial<Pick<Member, 'name' | 'avatar'>>) => {
+        const changes: { name?: string; avatar?: string | null } = {}
+        if (patch.name !== undefined) changes.name = patch.name
+        if ('avatar' in patch) changes.avatar = patch.avatar ?? null
+        const { error } = await supabase.from('profiles').update(changes).eq('id', userId)
+        if (error) throw new Error('Couldn’t save your profile.')
+        await load()
+      },
+
+      updateOrg: async (patch: Org) => {
         if (!isAdmin) throw new Error('Only an admin can change the company or department.')
-        update((s) => ({ ...s, org: { ...s.org, ...patch } }))
+        const { error } = await supabase
+          .from('org_settings')
+          .update({ ...patch, updated_at: new Date().toISOString() })
+          .eq('id', true)
+        if (error) throw new Error('Couldn’t save the company details.')
+        await load()
       },
-      /** Dev-only: preview the app as a teammate without admin rights. */
-      setMyRole: (role: Role) =>
-        update((s) => ({ ...s, members: s.members.map((m) => (m.id === s.meId ? { ...m, role } : m)) })),
-      changePassword: async (current: string, next: string): Promise<void> => {
-        void current
-        void next
-        throw new NotConnectedError(
-          'Password changes will work once team login is connected (Supabase, step 3). Nothing was changed.',
-        )
+
+      setRole: async (memberId: string, role: Role) => {
+        const { error } = await supabase.from('profiles').update({ role }).eq('id', memberId)
+        if (error) throw new Error('Couldn’t change the role.')
+        await load()
       },
-    }),
-    [me, isAdmin, state.members, state.org, update],
-  )
+
+      /** Admin: create a teammate account; returns a one-time temporary password. */
+      createMember: async (name: string, email: string) => {
+        const { data, error } = await supabase.functions.invoke('manage-members', {
+          body: { action: 'create', name, email },
+        })
+        if (error) throw new Error(await functionError(error, 'Couldn’t add teammate.'))
+        await load()
+        return data as { tempPassword: string; email: string; name: string }
+      },
+
+      /** Admin: give a teammate a new temporary password. */
+      resetMemberPassword: async (memberId: string) => {
+        const { data, error } = await supabase.functions.invoke('manage-members', {
+          body: { action: 'reset', userId: memberId },
+        })
+        if (error) throw new Error(await functionError(error, 'Couldn’t reset password.'))
+        return data as { tempPassword: string }
+      },
+
+      changePassword: async (current: string, next: string) => {
+        if (hasPassword) {
+          // Confirm the current password before changing it.
+          const { error } = await supabase.auth.signInWithPassword({ email: session.user.email!, password: current })
+          if (error) throw new Error('Current password is incorrect.')
+        }
+        const { error } = await supabase.auth.updateUser({ password: next })
+        if (error) throw new Error(error.message || 'Couldn’t update password.')
+      },
+
+      signOut: () => supabase.auth.signOut(),
+    }
+  }, [members, org, me, isAdmin, hasPassword, loadError, session.user, userId, load])
 }
 
 export type Account = ReturnType<typeof useAccountState>

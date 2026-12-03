@@ -28,7 +28,7 @@ export interface Task {
   id: string
   title: string
   description?: string
-  /** Member ids */
+  /** Member ids ('' when the member was removed) */
   assigneeId: string
   assignerId: string
   /** ISO date-time string */
@@ -43,6 +43,8 @@ export interface Task {
   completedAt?: string
 }
 
+export const emptyBoard = (): Board => ({ backlog: [], todo: [], in_progress: [], review: [], done: [] })
+
 export type ViewMode = 'day' | 'week' | 'month'
 
 export type Role = 'admin' | 'member'
@@ -50,6 +52,7 @@ export type Role = 'admin' | 'member'
 export interface Member {
   id: string
   name: string
+  email?: string
   role: Role
   /** Small JPEG data URL (256×256) */
   avatar?: string

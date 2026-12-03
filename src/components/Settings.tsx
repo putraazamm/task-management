@@ -1,11 +1,12 @@
 import { useId, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import clsx from 'clsx'
-import { NotConnectedError, useAccount } from '../lib/account'
+import { useAccount } from '../lib/account'
+import type { Member } from '../types'
 import type { ThemePref } from '../lib/theme'
 import { Avatar } from './Avatar'
 import { CloseButton } from './Sheet'
-import { toast } from './Toaster'
+import { copyText, toast } from './Toaster'
 
 const MIN_PASSWORD = 8
 
@@ -61,12 +62,23 @@ export function SettingsPanel({
     }
   }
 
-  const save = () => {
-    if (!valid || !dirty) return
-    if (profileChanged) account.updateMe({ name: trimmedName, avatar })
-    if (orgChanged) account.updateOrg({ company: company.trim(), department: department.trim() })
-    toast('Settings saved')
-    onClose()
+  const [saving, setSaving] = useState(false)
+  const [saveError, setSaveError] = useState('')
+
+  const save = async () => {
+    if (!valid || !dirty || saving) return
+    setSaving(true)
+    setSaveError('')
+    try {
+      if (profileChanged) await account.updateMe({ name: trimmedName, avatar })
+      if (orgChanged) await account.updateOrg({ company: company.trim(), department: department.trim() })
+      toast('Settings saved')
+      onClose()
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : 'Couldn’t save settings.')
+    } finally {
+      setSaving(false)
+    }
   }
 
   return (
@@ -116,7 +128,8 @@ export function SettingsPanel({
         </div>
         {photoError && <p className="mt-1 text-[12px] text-[var(--p-high)]">{photoError}</p>}
         <p className="mt-3 text-[19px] font-semibold">{trimmedName || me.name}</p>
-        <span className="mt-1 rounded-full bg-control px-2.5 py-0.5 text-[12px] font-medium text-ink-2">
+        <p className="text-[14px] text-ink-2">{account.email}</p>
+        <span className="mt-1.5 rounded-full bg-control px-2.5 py-0.5 text-[12px] font-medium text-ink-2">
           {isAdmin ? 'Admin' : 'Teammate'}
         </span>
       </div>
@@ -152,16 +165,21 @@ export function SettingsPanel({
 
       <PasswordSection />
 
-      {import.meta.env.DEV && (
-        <Section title="Developer preview" footer="Only visible while developing. Roles will come from real accounts once login is connected.">
-          <Group>
-            <label className="flex min-h-11 cursor-pointer items-center justify-between gap-4 px-4 py-2 text-[15px]">
-              <span>Preview as teammate (no admin rights)</span>
-              <Toggle checked={!isAdmin} onChange={(on) => account.setMyRole(on ? 'member' : 'admin')} />
-            </label>
-          </Group>
-        </Section>
-      )}
+      {isAdmin && <TeamSection />}
+
+      <Section title="Account">
+        <Group>
+          <button
+            type="button"
+            onClick={() => account.signOut()}
+            className="flex min-h-11 w-full items-center px-4 text-left text-[15px] text-[var(--p-high)] hover:bg-control-hover"
+          >
+            Sign out
+          </button>
+        </Group>
+      </Section>
+
+      {saveError && <p className="mt-4 px-1 text-[13px] text-[var(--p-high)]">{saveError}</p>}
 
       {/* Footer */}
       <div className="sticky bottom-0 -mx-5 mt-6 flex gap-2.5 border-t border-[var(--line)] bg-[var(--sheet)] px-5 py-3 backdrop-blur-xl md:-mx-9 md:justify-end md:px-9 md:py-5">
@@ -175,10 +193,10 @@ export function SettingsPanel({
         <button
           type="button"
           onClick={save}
-          disabled={!dirty || !valid}
+          disabled={!dirty || !valid || saving}
           className="h-11 flex-1 rounded-xl bg-fab text-[15px] text-fab-ink transition-[opacity,transform] active:scale-[0.97] disabled:opacity-40 md:w-40 md:flex-none"
         >
-          Save
+          {saving ? 'Saving…' : 'Save'}
         </button>
       </div>
     </div>
@@ -186,14 +204,14 @@ export function SettingsPanel({
 }
 
 function PasswordSection() {
-  const { changePassword } = useAccount()
+  const { changePassword, hasPassword } = useAccount()
   const [current, setCurrent] = useState('')
   const [next, setNext] = useState('')
   const [confirm, setConfirm] = useState('')
-  const [message, setMessage] = useState<{ tone: 'error' | 'info' | 'ok'; text: string } | null>(null)
+  const [message, setMessage] = useState<{ tone: 'error' | 'ok'; text: string } | null>(null)
   const [busy, setBusy] = useState(false)
 
-  const problem = !current
+  const problem = hasPassword && !current
     ? 'Enter your current password.'
     : next.length < MIN_PASSWORD
       ? `New password must be at least ${MIN_PASSWORD} characters.`
@@ -210,24 +228,27 @@ function PasswordSection() {
     try {
       await changePassword(current, next)
       setMessage({ tone: 'ok', text: 'Password updated.' })
+      toast('Password updated')
       setCurrent('')
       setNext('')
       setConfirm('')
     } catch (err) {
-      setMessage({
-        tone: err instanceof NotConnectedError ? 'info' : 'error',
-        text: err instanceof Error ? err.message : 'Couldn’t update password.',
-      })
+      setMessage({ tone: 'error', text: err instanceof Error ? err.message : 'Couldn’t update password.' })
     } finally {
       setBusy(false)
     }
   }
 
   return (
-    <Section title="Password">
+    <Section
+      title="Password"
+      footer={hasPassword ? undefined : 'You sign in with Google. Set a password to also sign in with your email.'}
+    >
       <form onSubmit={submit}>
         <Group>
-          <InputRow label="Current" type="password" value={current} onChange={setCurrent} autoComplete="current-password" placeholder="Required" />
+          {hasPassword && (
+            <InputRow label="Current" type="password" value={current} onChange={setCurrent} autoComplete="current-password" placeholder="Required" />
+          )}
           <InputRow label="New" type="password" value={next} onChange={setNext} autoComplete="new-password" placeholder={`${MIN_PASSWORD}+ characters`} />
           <InputRow label="Confirm" type="password" value={confirm} onChange={setConfirm} autoComplete="new-password" placeholder="Repeat new password" />
         </Group>
@@ -242,7 +263,6 @@ function PasswordSection() {
               className={clsx(
                 'mt-2 px-1 text-[13px]',
                 message.tone === 'error' && 'text-[var(--p-high)]',
-                message.tone === 'info' && 'text-ink-2',
                 message.tone === 'ok' && 'text-[var(--p-low)]',
               )}
             >
@@ -252,10 +272,159 @@ function PasswordSection() {
         </AnimatePresence>
         <button
           type="submit"
-          disabled={busy || !current || !next || !confirm}
+          disabled={busy || (hasPassword && !current) || !next || !confirm}
           className="mt-2.5 h-10 rounded-xl bg-control px-4 text-[14px] text-ink transition-[background-color,transform,opacity] hover:bg-control-hover active:scale-[0.97] disabled:opacity-40"
         >
-          Update password
+          {busy ? 'Updating…' : hasPassword ? 'Update password' : 'Set password'}
+        </button>
+      </form>
+    </Section>
+  )
+}
+
+function TeamSection() {
+  const { members, me, createMember, resetMemberPassword, setRole } = useAccount()
+  const [name, setName] = useState('')
+  const [email, setEmail] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  /** One-time credentials to hand over to a teammate */
+  const [issued, setIssued] = useState<{ name: string; email: string; password: string; reset?: boolean } | null>(null)
+  const [confirmReset, setConfirmReset] = useState<string | null>(null)
+
+  const add = async (e: FormEvent) => {
+    e.preventDefault()
+    if (busy) return
+    setBusy(true)
+    setError('')
+    try {
+      const res = await createMember(name.trim(), email.trim())
+      setIssued({ name: res.name, email: res.email, password: res.tempPassword })
+      setName('')
+      setEmail('')
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Couldn’t add teammate.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const reset = async (m: Member) => {
+    setConfirmReset(null)
+    setError('')
+    try {
+      const res = await resetMemberPassword(m.id)
+      setIssued({ name: m.name, email: m.email ?? '', password: res.tempPassword, reset: true })
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Couldn’t reset password.')
+    }
+  }
+
+  const toggleRole = async (m: Member) => {
+    try {
+      await setRole(m.id, m.role === 'admin' ? 'member' : 'admin')
+      toast(`${m.name} is now ${m.role === 'admin' ? 'a teammate' : 'an admin'}`)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Couldn’t change role.')
+    }
+  }
+
+  const copyCredentials = async () => {
+    if (!issued) return
+    const text = `Task board: ${location.origin}\nEmail: ${issued.email}\nTemporary password: ${issued.password}\n(Change it in Settings after signing in.)`
+    toast((await copyText(text)) ? 'Sign-in details copied' : 'Couldn’t copy')
+  }
+
+  return (
+    <Section title="Team" footer="Only admins see this. Teammates sign in with the email and temporary password you give them, then change it in Settings.">
+      <Group>
+        {members.map((m) => (
+          <div key={m.id} className="flex min-h-14 items-center gap-3 px-4 py-2">
+            <Avatar member={m} size={32} />
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-[15px]">
+                {m.name} {m.id === me.id && <span className="text-ink-3">(You)</span>}
+              </p>
+              <p className="truncate text-[12px] text-ink-3">{m.email}</p>
+            </div>
+            {m.id === me.id ? (
+              <span className="text-[13px] text-ink-2">Admin</span>
+            ) : confirmReset === m.id ? (
+              <span className="flex shrink-0 items-center gap-2 text-[13px]">
+                <button type="button" onClick={() => reset(m)} className="text-[var(--p-high)] hover:underline">
+                  Reset
+                </button>
+                <button type="button" onClick={() => setConfirmReset(null)} className="text-ink-2 hover:underline">
+                  Keep
+                </button>
+              </span>
+            ) : (
+              <span className="flex shrink-0 items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => toggleRole(m)}
+                  title={m.role === 'admin' ? 'Make teammate' : 'Make admin'}
+                  className="rounded-full bg-control px-2.5 py-1 text-[12px] text-ink-2 transition-colors hover:bg-control-hover hover:text-ink"
+                >
+                  {m.role === 'admin' ? 'Admin' : 'Teammate'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmReset(m.id)}
+                  className="rounded-full px-2.5 py-1 text-[12px] text-accent transition-colors hover:bg-control-hover"
+                >
+                  Reset password
+                </button>
+              </span>
+            )}
+          </div>
+        ))}
+      </Group>
+
+      <AnimatePresence>
+        {issued && (
+          <motion.div
+            initial={{ opacity: 0, height: 0 }}
+            animate={{ opacity: 1, height: 'auto' }}
+            exit={{ opacity: 0, height: 0 }}
+            className="overflow-hidden"
+          >
+            <div className="mt-3 rounded-2xl bg-[color-mix(in_srgb,var(--p-low)_12%,transparent)] p-4 text-[14px]">
+              <p className="font-medium">
+                {issued.reset ? `New temporary password for ${issued.name}` : `${issued.name} has been added`}
+              </p>
+              <p className="mt-2 text-ink-2">
+                Email: <span className="text-ink">{issued.email}</span>
+              </p>
+              <p className="text-ink-2">
+                Temporary password: <code className="rounded bg-field px-1.5 py-0.5 text-ink select-all">{issued.password}</code>
+              </p>
+              <p className="mt-2 text-[12px] text-ink-2">Share it privately. It won’t be shown again.</p>
+              <div className="mt-3 flex gap-2">
+                <button type="button" onClick={copyCredentials} className="rounded-full bg-fab px-3 py-1.5 text-[13px] text-fab-ink active:scale-95">
+                  Copy sign-in details
+                </button>
+                <button type="button" onClick={() => setIssued(null)} className="rounded-full px-3 py-1.5 text-[13px] text-ink-2 hover:bg-control-hover">
+                  Done
+                </button>
+              </div>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      <form onSubmit={add} className="mt-3">
+        <Group>
+          <InputRow label="Name" value={name} onChange={setName} maxLength={40} placeholder="Teammate’s name" />
+          <InputRow label="Email" type="email" value={email} onChange={setEmail} autoComplete="off" placeholder="name@company.com" />
+        </Group>
+        {error && <p className="mt-2 px-1 text-[13px] text-[var(--p-high)]">{error}</p>}
+        <button
+          type="submit"
+          disabled={busy || !name.trim() || !email.trim()}
+          className="mt-2.5 h-10 rounded-xl bg-control px-4 text-[14px] text-ink transition-[background-color,transform,opacity] hover:bg-control-hover active:scale-[0.97] disabled:opacity-40"
+        >
+          {busy ? 'Adding…' : 'Add teammate'}
         </button>
       </form>
     </Section>
@@ -357,23 +526,5 @@ function ThemeSwitch({ value, onChange }: { value: ThemePref; onChange: (t: Them
         </button>
       ))}
     </div>
-  )
-}
-
-function Toggle({ checked, onChange }: { checked: boolean; onChange: (v: boolean) => void }) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={checked}
-      onClick={() => onChange(!checked)}
-      className={clsx('relative h-[31px] w-[51px] shrink-0 rounded-full transition-colors duration-200', checked ? 'bg-[var(--p-low)]' : 'bg-ink-3/40')}
-    >
-      <motion.span
-        className="absolute top-[2px] left-[2px] size-[27px] rounded-full bg-white shadow"
-        animate={{ x: checked ? 20 : 0 }}
-        transition={{ type: 'spring', stiffness: 600, damping: 35 }}
-      />
-    </button>
   )
 }
