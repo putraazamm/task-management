@@ -17,16 +17,47 @@ export interface Tag {
   color: TagColor
 }
 
+export interface Attachment {
+  id: string
+  name: string
+  size: number
+  type: string
+}
+
 export interface Task {
   id: string
   title: string
   description?: string
-  assignee: string
-  assigner: string
+  /** Member ids */
+  assigneeId: string
+  assignerId: string
   /** ISO date-time string */
   dueAt?: string
   priority: Priority
   tags: Tag[]
+  /** Parent task when this is a subtask */
+  parentId?: string
+  attachments?: Attachment[]
+  createdAt?: string
+  /** Set when the task enters Done, cleared when it leaves */
+  completedAt?: string
+}
+
+export type ViewMode = 'day' | 'week' | 'month'
+
+export type Role = 'admin' | 'member'
+
+export interface Member {
+  id: string
+  name: string
+  role: Role
+  /** Small JPEG data URL (256×256) */
+  avatar?: string
+}
+
+export interface Org {
+  company: string
+  department: string
 }
 
 export type Board = Record<ColumnId, Task[]>

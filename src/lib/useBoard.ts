@@ -4,7 +4,7 @@ import { COLUMNS } from '../types'
 import { sampleBoard } from './sampleData'
 
 // Temporary local persistence until Supabase is wired up (step 3).
-const STORAGE_KEY = 'tasks.board.v1'
+const STORAGE_KEY = 'tasks.board.v3'
 
 function load(): Board {
   try {

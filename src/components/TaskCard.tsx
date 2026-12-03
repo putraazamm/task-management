@@ -1,12 +1,14 @@
-import { memo } from 'react'
+import { memo, type KeyboardEvent } from 'react'
 import { useSortable } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
 import { motion } from 'motion/react'
 import clsx from 'clsx'
 import type { Priority, Tag, Task } from '../types'
 import { formatDue, isOverdue } from '../lib/format'
+import { justDragged, useBoardCtx } from '../lib/boardContext'
+import { useAccount } from '../lib/account'
 
-const PRIORITY_LABEL: Record<Priority, string> = { high: 'High', medium: 'Medium', low: 'Low' }
+export const PRIORITY_LABEL: Record<Priority, string> = { high: 'High', medium: 'Medium', low: 'Low' }
 export const PRIORITY_COLOR: Record<Priority, string> = {
   high: 'var(--p-high)',
   medium: 'var(--p-medium)',
@@ -31,9 +33,26 @@ export function TagChip({ tag, size = 'sm' }: { tag: Tag; size?: 'sm' | 'md' }) 
   )
 }
 
+export const PaperclipIcon = ({ className = 'size-3' }: { className?: string }) => (
+  <svg viewBox="0 0 16 16" className={className} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden>
+    <path d="M13 7.5 8 12.5a3.2 3.2 0 0 1-4.5-4.5l5.3-5.3a2.1 2.1 0 0 1 3 3L6.5 11a1.1 1.1 0 0 1-1.5-1.5L9.8 4.7" />
+  </svg>
+)
+
+export const SubtaskIcon = ({ className = 'size-3' }: { className?: string }) => (
+  <svg viewBox="0 0 16 16" className={className} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+    <path d="M4 2.5v7a2 2 0 0 0 2 2h6M9.5 9l2.5 2.5L9.5 14" />
+  </svg>
+)
+
 /** Pure presentational card — used in the list and in the drag overlay. */
-export function TaskCardView({ task }: { task: Task }) {
-  const overdue = task.dueAt ? isOverdue(task.dueAt) : false
+export function TaskCardView({ task, carried }: { task: Task; carried?: boolean }) {
+  const { subtasks } = useBoardCtx()
+  const { memberName } = useAccount()
+  const overdue = task.dueAt ? isOverdue(task.dueAt) && !task.completedAt : false
+  const sub = subtasks.get(task.id)
+  const files = task.attachments?.length ?? 0
+
   return (
     <div className="relative rounded-2xl bg-card px-4 pt-3 pb-2.5 shadow-[var(--shadow-card)]">
       <span
@@ -41,27 +60,42 @@ export function TaskCardView({ task }: { task: Task }) {
         className="absolute top-3.5 left-2 h-3.5 w-[3px] rounded-full"
         style={{ background: PRIORITY_COLOR[task.priority] }}
       />
+      {carried && (
+        <span className="mb-1 inline-flex items-center gap-1 rounded-full bg-control px-2 py-px text-[10px] font-medium text-ink-2">
+          <svg viewBox="0 0 16 16" className="size-2.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+            <path d="M2.5 8a5.5 5.5 0 0 1 9.6-3.6M13.5 8a5.5 5.5 0 0 1-9.6 3.6M12.5 1.5v3h-3M3.5 14.5v-3h3" />
+          </svg>
+          Carried over
+        </span>
+      )}
       <h3 className="text-[14px] leading-snug font-medium text-ink">{task.title}</h3>
       <div className="mt-0.5 space-y-px text-[11.5px] leading-snug text-ink-2">
         {task.dueAt && (
           <p className={clsx(overdue && 'text-[var(--p-high)]')}>Due: {formatDue(task.dueAt)}</p>
         )}
         <p>
-          Assignee: {task.assignee} <span className="text-ink-3">|</span> Assigner:{' '}
-          {task.assigner}
+          Assignee: {memberName(task.assigneeId)} <span className="text-ink-3">|</span> Assigner:{' '}
+          {memberName(task.assignerId)}
         </p>
       </div>
       <div className="mt-2 flex items-end justify-between gap-2">
-        <div className="flex min-w-0 flex-wrap gap-1">
+        <div className="flex min-w-0 flex-wrap items-center gap-1">
           {task.tags.map((t) => (
             <TagChip key={t.label} tag={t} />
           ))}
+          {sub && (
+            <span className="flex items-center gap-0.5 text-[11px] text-ink-3 tabular-nums" title="Subtasks done">
+              <SubtaskIcon /> {sub.done}/{sub.total}
+            </span>
+          )}
+          {files > 0 && (
+            <span className="flex items-center gap-0.5 text-[11px] text-ink-3 tabular-nums" title="Attachments">
+              <PaperclipIcon /> {files}
+            </span>
+          )}
         </div>
         <span className="flex shrink-0 items-center gap-1.5 text-[11.5px] text-ink-2">
-          <span
-            className="size-2.5 rounded-full"
-            style={{ background: PRIORITY_COLOR[task.priority] }}
-          />
+          <span className="size-2.5 rounded-full" style={{ background: PRIORITY_COLOR[task.priority] }} />
           {PRIORITY_LABEL[task.priority]}
         </span>
       </div>
@@ -69,18 +103,30 @@ export function TaskCardView({ task }: { task: Task }) {
   )
 }
 
-/** Draggable card in a column. */
+/** Draggable card in a column. Tap/click (or Enter) opens the task. */
 export const SortableTaskCard = memo(function SortableTaskCard({
   task,
   index,
+  carried,
 }: {
   task: Task
   index: number
+  carried: boolean
 }) {
+  const { openTask } = useBoardCtx()
   const { setNodeRef, attributes, listeners, transform, transition, isDragging } = useSortable({
     id: task.id,
     data: { type: 'task' },
   })
+
+  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    listeners?.onKeyDown?.(e)
+    if (e.key === 'Enter' && !isDragging && !e.defaultPrevented) {
+      // Stop the same keypress from activating a button inside the window that opens.
+      e.preventDefault()
+      openTask(task.id)
+    }
+  }
 
   return (
     <div
@@ -90,7 +136,10 @@ export const SortableTaskCard = memo(function SortableTaskCard({
       data-task-id={task.id}
       {...attributes}
       {...listeners}
+      onKeyDown={onKeyDown}
+      onClick={() => !justDragged() && openTask(task.id)}
       aria-roledescription="Draggable task"
+      aria-label={`${task.title}. Press Enter to open, Space to move.`}
     >
       <motion.div
         initial={{ opacity: 0, y: 10, scale: 0.97 }}
@@ -101,15 +150,18 @@ export const SortableTaskCard = memo(function SortableTaskCard({
           damping: 30,
           delay: Math.min(index, 8) * 0.035,
         }}
-        className="relative cursor-grab active:cursor-grabbing"
+        className="relative cursor-pointer active:cursor-grabbing"
       >
-        <div className={clsx('transition-opacity duration-200', isDragging && 'opacity-0')}>
-          <TaskCardView task={task} />
+        <div
+          className={clsx(
+            'transition-[opacity,transform] duration-200 active:scale-[0.985]',
+            isDragging && 'opacity-0',
+          )}
+        >
+          <TaskCardView task={task} carried={carried} />
         </div>
         {/* Soft placeholder left behind where the card will land */}
-        {isDragging && (
-          <div aria-hidden className="absolute inset-0 rounded-2xl bg-card-ghost" />
-        )}
+        {isDragging && <div aria-hidden className="absolute inset-0 rounded-2xl bg-card-ghost" />}
       </motion.div>
     </div>
   )

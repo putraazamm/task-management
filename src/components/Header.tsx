@@ -1,13 +1,16 @@
 import { useEffect, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import clsx from 'clsx'
-import { shortDate, weekOf } from '../lib/format'
-import { useMediaQuery } from '../lib/useMediaQuery'
-
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+import type { Member, Org, ViewMode } from '../types'
+import { Avatar } from './Avatar'
 
 export type SortMode = 'priority' | 'due'
 const SORT_LABEL: Record<SortMode, string> = { priority: 'Priority', due: 'Due date' }
+const MODES: { id: ViewMode; label: string }[] = [
+  { id: 'day', label: 'Day' },
+  { id: 'week', label: 'Week' },
+  { id: 'month', label: 'Month' },
+]
 
 const Chevron = ({ dir }: { dir: 'left' | 'right' | 'down' }) => (
   <svg
@@ -27,66 +30,73 @@ const Chevron = ({ dir }: { dir: 'left' | 'right' | 'down' }) => (
 const pill =
   'rounded-full bg-control text-ink shadow-[0_0_0_0.5px_var(--line)] transition-[background-color,transform] duration-150 hover:bg-control-hover active:scale-[0.97]'
 
-export function Header({
-  userName,
-  sortMode,
-  onSort,
-}: {
-  userName: string
+interface Props {
+  me: Member
+  org: Org
+  onOpenSettings: () => void
+  mode: ViewMode
+  onMode: (m: ViewMode) => void
+  label: string
+  /** -1 / 1: direction of the last step, for the slide animation */
+  direction: number
+  onShift: (dir: number) => void
+  onToday: () => void
+  isCurrent: boolean
   sortMode: SortMode | null
   onSort: (mode: SortMode) => void
-}) {
-  const isPhone = useMediaQuery('(max-width: 767px)')
-  const [weekOffset, setWeekOffset] = useState(0)
-  const [direction, setDirection] = useState(0)
-  const base = new Date()
-  base.setDate(base.getDate() + weekOffset * 7)
-  const { start, end } = weekOf(base)
-  const label = isPhone
-    ? `${start.getDate()} ${MONTHS[start.getMonth()]} – ${end.getDate()} ${MONTHS[end.getMonth()]}`
-    : `${shortDate(start)} - ${shortDate(end)}`
+}
 
-  const shift = (d: number) => {
-    setDirection(d)
-    setWeekOffset((w) => w + d)
-  }
-
+export function Header({ me, org, onOpenSettings, mode, onMode, label, direction, onShift, onToday, isCurrent, sortMode, onSort }: Props) {
   return (
     <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3 px-4 pt-[max(16px,env(safe-area-inset-top))] pb-4 md:px-8 md:pt-6 lg:px-[6%]">
       <motion.div
         initial={{ opacity: 0, y: -6 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ type: 'spring', stiffness: 300, damping: 30 }}
-        className="flex items-center gap-3"
+        className="flex min-w-0 items-center gap-3"
       >
-        <div className="grid size-9 place-items-center rounded-full bg-control text-[13px] font-semibold text-ink-2 shadow-[0_0_0_0.5px_var(--line)]">
-          {userName.slice(0, 1)}
+        <motion.button
+          type="button"
+          onClick={onOpenSettings}
+          aria-label="Open settings"
+          title="Settings"
+          whileHover={{ scale: 1.05 }}
+          whileTap={{ scale: 0.92 }}
+          transition={{ type: 'spring', stiffness: 500, damping: 25 }}
+          className="rounded-full outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg)]"
+        >
+          <Avatar member={me} size={44} />
+        </motion.button>
+        <div className="min-w-0">
+          <p className="truncate text-[19px] leading-tight font-medium tracking-[-0.01em] md:text-[20px]">
+            Welcome back, {me.name}!
+          </p>
+          {/* Phones: company and department on separate lines so neither is cut off */}
+          <p className="mt-0.5 text-[11px] leading-snug font-medium tracking-[0.06em] text-ink-2 uppercase sm:truncate">
+            <span className="block sm:inline">{org.company}</span>
+            <span className="mx-1.5 hidden text-ink-3 sm:inline">·</span>
+            <span className="block sm:inline">{org.department}</span>
+          </p>
         </div>
-        <p className="text-[19px] font-medium tracking-[-0.01em] md:text-[20px]">
-          Welcome back, {userName}!
-        </p>
       </motion.div>
 
       <motion.div
         initial={{ opacity: 0, y: -6 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ type: 'spring', stiffness: 300, damping: 30, delay: 0.05 }}
-        className="flex w-full items-center gap-2 md:w-auto md:gap-3"
+        className="flex w-full flex-wrap items-center gap-2 md:w-auto md:flex-nowrap md:gap-3"
       >
-        <div className="flex flex-1 items-center gap-1.5 md:flex-none">
-          <button
-            type="button"
-            aria-label="Previous week"
-            onClick={() => shift(-1)}
-            className={clsx(pill, 'grid size-8 shrink-0 place-items-center text-ink-2')}
-          >
+        {/* Date stepper — full width row on phones */}
+        <div className="flex w-full items-center gap-1.5 md:order-2 md:w-auto">
+          <button type="button" aria-label={`Previous ${mode}`} onClick={() => onShift(-1)} className={clsx(pill, 'grid size-8 shrink-0 place-items-center text-ink-2')}>
             <Chevron dir="left" />
           </button>
-          <div
-            className={clsx(
-              pill,
-              'relative h-8 flex-1 overflow-hidden px-4 text-[13px] tabular-nums md:w-[190px] md:flex-none',
-            )}
+          <button
+            type="button"
+            onClick={onToday}
+            title={isCurrent ? undefined : 'Back to today'}
+            aria-label={`${label}${isCurrent ? '' : '. Go back to today'}`}
+            className={clsx(pill, 'relative h-8 flex-1 overflow-hidden px-4 text-[13px] tabular-nums md:w-[190px] md:flex-none')}
           >
             <AnimatePresence initial={false} custom={direction} mode="popLayout">
               <motion.span
@@ -106,30 +116,63 @@ export function Header({
                 {label}
               </motion.span>
             </AnimatePresence>
-          </div>
-          <button
-            type="button"
-            aria-label="Next week"
-            onClick={() => shift(1)}
-            className={clsx(pill, 'grid size-8 shrink-0 place-items-center text-ink-2')}
-          >
+            {/* Dot hints that tapping returns to today */}
+            <AnimatePresence>
+              {!isCurrent && (
+                <motion.span
+                  initial={{ opacity: 0, scale: 0 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  exit={{ opacity: 0, scale: 0 }}
+                  className="absolute top-1.5 right-2.5 size-1.5 rounded-full bg-accent"
+                />
+              )}
+            </AnimatePresence>
+          </button>
+          <button type="button" aria-label={`Next ${mode}`} onClick={() => onShift(1)} className={clsx(pill, 'grid size-8 shrink-0 place-items-center text-ink-2')}>
             <Chevron dir="right" />
           </button>
         </div>
 
-        <SortMenu sortMode={sortMode} onSort={onSort} />
+        <ModeSwitch mode={mode} onMode={onMode} />
+        <div className="md:order-3">
+          <SortMenu sortMode={sortMode} onSort={onSort} />
+        </div>
       </motion.div>
     </header>
   )
 }
 
-function SortMenu({
-  sortMode,
-  onSort,
-}: {
-  sortMode: SortMode | null
-  onSort: (mode: SortMode) => void
-}) {
+/** iOS-style segmented control */
+function ModeSwitch({ mode, onMode }: { mode: ViewMode; onMode: (m: ViewMode) => void }) {
+  return (
+    <div role="radiogroup" aria-label="Time frame" className="flex h-8 flex-1 rounded-full bg-control p-0.5 shadow-[0_0_0_0.5px_var(--line)] md:order-1 md:flex-none">
+      {MODES.map((m) => (
+        <button
+          key={m.id}
+          type="button"
+          role="radio"
+          aria-checked={mode === m.id}
+          onClick={() => onMode(m.id)}
+          className={clsx(
+            'relative flex-1 rounded-full px-3 text-[13px] transition-colors duration-200 md:flex-none',
+            mode === m.id ? 'text-ink' : 'text-ink-2 hover:text-ink',
+          )}
+        >
+          {mode === m.id && (
+            <motion.span
+              layoutId="range-mode-pill"
+              className="absolute inset-0 rounded-full bg-[var(--card)] shadow-[0_1px_3px_rgba(0,0,0,0.12),0_0_0_0.5px_var(--line)]"
+              transition={{ type: 'spring', stiffness: 500, damping: 38 }}
+            />
+          )}
+          <span className="relative">{m.label}</span>
+        </button>
+      ))}
+    </div>
+  )
+}
+
+function SortMenu({ sortMode, onSort }: { sortMode: SortMode | null; onSort: (mode: SortMode) => void }) {
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
 
@@ -156,7 +199,7 @@ function SortMenu({
         onClick={() => setOpen((o) => !o)}
         className={clsx(pill, 'flex h-8 items-center gap-1.5 px-3.5 text-[13px] whitespace-nowrap')}
       >
-        Sort by: {SORT_LABEL[sortMode ?? 'priority']}
+        <span className="hidden sm:inline">Sort by:</span> {SORT_LABEL[sortMode ?? 'priority']}
         <Chevron dir="down" />
       </button>
       <AnimatePresence>
