@@ -5,6 +5,8 @@ import { AnimatePresence, motion } from 'motion/react'
 import clsx from 'clsx'
 import type { ColumnId, Task } from '../types'
 import { SortableTaskCard } from './TaskCard'
+import { useBoardCtx } from '../lib/boardContext'
+import { isCarriedOver } from '../lib/range'
 
 interface Props {
   id: ColumnId
@@ -16,6 +18,7 @@ interface Props {
 
 export const Column = memo(function Column({ id, title, tasks, isTarget }: Props) {
   const { setNodeRef } = useDroppable({ id, data: { type: 'column' } })
+  const { range } = useBoardCtx()
 
   return (
     <section
@@ -39,7 +42,12 @@ export const Column = memo(function Column({ id, title, tasks, isTarget }: Props
           <SortableContext items={tasks} strategy={verticalListSortingStrategy}>
             <div className="flex min-h-full flex-col gap-2.5">
               {tasks.map((task, i) => (
-                <SortableTaskCard key={task.id} task={task} index={i} />
+                <SortableTaskCard
+                  key={task.id}
+                  task={task}
+                  index={i}
+                  carried={isCarriedOver(task, id, range)}
+                />
               ))}
             </div>
           </SortableContext>
@@ -53,7 +61,7 @@ export const Column = memo(function Column({ id, title, tasks, isTarget }: Props
               exit={{ opacity: 0 }}
               className="pointer-events-none absolute inset-x-0 top-10 text-center text-[13px] text-ink-3"
             >
-              Drop tasks here
+              No tasks here
             </motion.p>
           )}
         </AnimatePresence>

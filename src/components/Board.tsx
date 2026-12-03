@@ -27,14 +27,20 @@ import { Column } from './Column'
 import { ColumnTabs } from './ColumnTabs'
 import { TaskCardView } from './TaskCard'
 import { useMediaQuery } from '../lib/useMediaQuery'
+import { markDragEnd } from '../lib/boardContext'
+import { withCompletion } from '../lib/boardOps'
 
 /** How close (px) to the screen edge the finger must be to page to the next column. */
 const EDGE = 40
 
 interface Props {
+  /** Full board (all tasks) */
   board: BoardData
+  /** What's shown for the selected day/week/month */
+  visible: BoardData
   setBoard: Dispatch<SetStateAction<BoardData>>
-  onDraggingChange: (dragging: boolean) => void
+  /** id of the card being dragged (kept visible even if the filter would hide it), or null */
+  onDraggingChange: (activeId: string | null) => void
   /** Imperative handle so the app can bring a column into view (e.g. after creating a task). */
   scrollToColumnRef: React.RefObject<((id: ColumnId) => void) | null>
 }
@@ -54,7 +60,7 @@ const findColumn = (board: BoardData, id: UniqueIdentifier): ColumnId | undefine
   return COLUMNS.find((c) => board[c.id].some((t) => t.id === id))?.id
 }
 
-export function Board({ board, setBoard, onDraggingChange, scrollToColumnRef }: Props) {
+export function Board({ board, visible, setBoard, onDraggingChange, scrollToColumnRef }: Props) {
   const [activeTask, setActiveTask] = useState<Task | null>(null)
   const [activeColumnIndex, setActiveColumnIndex] = useState(0)
   const scrollerRef = useRef<HTMLDivElement>(null)
@@ -65,6 +71,8 @@ export function Board({ board, setBoard, onDraggingChange, scrollToColumnRef }: 
 
   const boardRef = useRef(board)
   boardRef.current = board
+  const visibleRef = useRef(visible)
+  visibleRef.current = visible
   const snapshotRef = useRef<BoardData | null>(null)
   const lastOverId = useRef<UniqueIdentifier | null>(null)
   const recentlyMovedToNewColumn = useRef(false)
@@ -74,7 +82,11 @@ export function Board({ board, setBoard, onDraggingChange, scrollToColumnRef }: 
     useSensor(MouseSensor, { activationConstraint: { distance: 4 } }),
     // Phone: long-press to pick up, so normal swipes still scroll.
     useSensor(TouchSensor, { activationConstraint: { delay: 220, tolerance: 8 } }),
-    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+    // Space picks up / drops; Enter is reserved for opening the task.
+    useSensor(KeyboardSensor, {
+      coordinateGetter: sortableKeyboardCoordinates,
+      keyboardCodes: { start: ['Space'], cancel: ['Escape'], end: ['Space', 'Enter'] },
+    }),
   )
 
   useEffect(() => {
@@ -110,7 +122,7 @@ export function Board({ board, setBoard, onDraggingChange, scrollToColumnRef }: 
 
     const columnHit = pool.find((h) => isColumnId(h.id))
     if (columnHit) {
-      const colTasks = boardRef.current[columnHit.id as ColumnId]
+      const colTasks = visibleRef.current[columnHit.id as ColumnId]
       if (colTasks.length) {
         const ids = new Set<UniqueIdentifier>(colTasks.map((t) => t.id))
         const nearest = closestCenter({
@@ -134,7 +146,7 @@ export function Board({ board, setBoard, onDraggingChange, scrollToColumnRef }: 
     setActiveTask(col ? (board[col].find((t) => t.id === active.id) ?? null) : null)
     snapshotRef.current = board
     pageIndex.current = activeColumnIndex
-    onDraggingChange(true)
+    onDraggingChange(String(active.id))
     navigator.vibrate?.(8)
   }
 
@@ -147,8 +159,9 @@ export function Board({ board, setBoard, onDraggingChange, scrollToColumnRef }: 
     setBoard((prev) => {
       const fromItems = prev[from]
       const toItems = prev[to]
-      const task = fromItems.find((t) => t.id === active.id)
-      if (!task) return prev
+      const found = fromItems.find((t) => t.id === active.id)
+      if (!found) return prev
+      const task = withCompletion(found, from, to)
 
       let index = toItems.length
       if (!isColumnId(over.id)) {
@@ -201,10 +214,11 @@ export function Board({ board, setBoard, onDraggingChange, scrollToColumnRef }: 
 
   const finish = () => {
     clearEdge()
+    markDragEnd()
     setActiveTask(null)
     snapshotRef.current = null
     lastOverId.current = null
-    onDraggingChange(false)
+    onDraggingChange(null)
   }
 
   const handleDragEnd = ({ active, over }: DragEndEvent) => {
@@ -212,6 +226,7 @@ export function Board({ board, setBoard, onDraggingChange, scrollToColumnRef }: 
     if (col && over) {
       const overCol = findColumn(board, over.id)
       if (overCol === col) {
+        // Indices are in the full list (hidden tasks from other periods included).
         const items = board[col]
         const from = items.findIndex((t) => t.id === active.id)
         const to = isColumnId(over.id)
@@ -277,7 +292,7 @@ export function Board({ board, setBoard, onDraggingChange, scrollToColumnRef }: 
     >
       <div className="flex min-h-0 flex-1 flex-col">
         <div className="px-4 md:hidden">
-          <ColumnTabs board={board} active={activeColumnIndex} onSelect={scrollToIndex} />
+          <ColumnTabs board={visible} active={activeColumnIndex} onSelect={scrollToIndex} />
         </div>
         <div
           ref={scrollerRef}
@@ -295,7 +310,7 @@ export function Board({ board, setBoard, onDraggingChange, scrollToColumnRef }: 
               key={c.id}
               id={c.id}
               title={c.title}
-              tasks={board[c.id]}
+              tasks={visible[c.id]}
               isTarget={activeColumn === c.id}
             />
           ))}

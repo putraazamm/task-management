@@ -12,14 +12,11 @@ export function formatDue(iso: string) {
 
 export const isOverdue = (iso: string) => new Date(iso).getTime() < Date.now()
 
-/** Monday-start week containing `date` */
-export function weekOf(date: Date) {
-  const start = new Date(date.getFullYear(), date.getMonth(), date.getDate())
-  const offset = (start.getDay() + 6) % 7
-  start.setDate(start.getDate() - offset)
-  const end = new Date(start)
-  end.setDate(start.getDate() + 6)
-  return { start, end }
-}
-
-export const shortDate = (d: Date) => `${d.getDate()}/${d.getMonth() + 1}/${d.getFullYear()}`
+export const formatDateTime = (iso: string) =>
+  new Date(iso).toLocaleString('en-GB', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  })
