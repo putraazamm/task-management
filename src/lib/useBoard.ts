@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type SetStateAction } from 'react'
 import type { Board, ColumnId } from '../types'
 import { COLUMNS, emptyBoard } from '../types'
 import { supabase } from './supabase'
-import { boardFromRows, boardRows, fetchTasks, fromRow, rowKey, writeChanges, type TaskRow } from './db'
+import { boardFromRows, boardRows, fetchTasks, fromRow, reposition, rowKey, writeChanges, type TaskRow } from './db'
 import { toast } from '../components/Toaster'
 
 type Remote = { type: 'upsert'; row: TaskRow } | { type: 'delete'; id: string }
@@ -16,8 +16,8 @@ function applyRemote(board: Board, change: Remote): Board {
     const { task, status, position } = fromRow(change.row)
     const col = next[status as ColumnId]
     if (!col) return next
-    // Every client writes position = index in the column.
-    col.splice(Math.min(Math.max(0, Math.round(position)), col.length), 0, task)
+    const at = col.findIndex((t) => (t.position ?? 0) > position)
+    col.splice(at === -1 ? col.length : at, 0, task)
   }
   return next
 }
@@ -40,7 +40,6 @@ export function useBoard(paused: boolean) {
     try {
       const rows = await fetchTasks()
       const b = boardFromRows(rows)
-      // Rows whose stored position differs from their index get normalised on the next save.
       saved.current = new Map(rows.map((r) => [r.id, rowKey(r)]))
       setBoardState(b)
       setLoaded(true)
@@ -105,5 +104,19 @@ export function useBoard(paused: boolean) {
     })
   }, [board, loaded, paused, load])
 
-  return { board, setBoard: setBoardState, loaded }
+  // Re-sync when the tab comes back (e.g. a task was reassigned away from you,
+  // which realtime can't tell you about once you're no longer allowed to see it).
+  useEffect(() => {
+    const onVisible = () => document.visibilityState === 'visible' && !pausedRef.current && load()
+    document.addEventListener('visibilitychange', onVisible)
+    return () => document.removeEventListener('visibilitychange', onVisible)
+  }, [load])
+
+  const setBoard = useCallback(
+    (update: SetStateAction<Board>) =>
+      setBoardState((prev) => reposition(typeof update === 'function' ? update(prev) : update)),
+    [],
+  )
+
+  return { board, setBoard, loaded }
 }

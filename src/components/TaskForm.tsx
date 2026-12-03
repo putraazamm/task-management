@@ -2,10 +2,11 @@ import { useId, useRef, useState, type FormEvent, type KeyboardEvent, type React
 import { AnimatePresence, motion } from 'motion/react'
 import clsx from 'clsx'
 import { COLUMNS, type Attachment, type ColumnId, type Priority, type Tag, type TagColor, type Task } from '../types'
-import { formatSize, putFile } from '../lib/attachments'
+import { attachmentPath, formatSize, putFile } from '../lib/attachments'
 import { CloseButton } from './Sheet'
 import { useAccount } from '../lib/account'
-import { PRIORITY_COLOR, PaperclipIcon, TagChip } from './TaskCard'
+import { hostOf, normalizeUrl } from '../lib/links'
+import { LinkIcon, PRIORITY_COLOR, PaperclipIcon, TagChip } from './TaskCard'
 
 const TAG_COLORS: TagColor[] = ['yellow', 'cyan', 'pink', 'green', 'purple', 'orange']
 const MAX_FILE_BYTES = 20 * 1024 * 1024
@@ -14,9 +15,13 @@ export type TaskDraft = Omit<Task, 'id'>
 
 interface Props {
   mode: 'create' | 'edit'
+  /** Id of the task (pre-generated for new tasks, so files can be stored under it) */
+  taskId: string
   initial?: Task
   initialColumn: ColumnId
   knownTags: Tag[]
+  /** Pre-selected assignee for new tasks (admins viewing a teammate's board) */
+  defaultAssigneeId?: string
   /** Tasks that can be chosen as a parent */
   parentOptions: Task[]
   onSubmit: (draft: TaskDraft, column: ColumnId) => void
@@ -39,8 +44,10 @@ interface PendingFile {
 
 export function TaskForm({
   mode,
+  taskId,
   initial,
   initialColumn,
+  defaultAssigneeId,
   knownTags,
   parentOptions,
   onSubmit,
@@ -49,8 +56,8 @@ export function TaskForm({
 }: Props) {
   const [title, setTitle] = useState(initial?.title ?? '')
   const [description, setDescription] = useState(initial?.description ?? '')
-  const { me, members } = useAccount()
-  const [assigneeId, setAssigneeId] = useState(initial?.assigneeId ?? me.id)
+  const { me, members, isAdmin } = useAccount()
+  const [assigneeId, setAssigneeId] = useState(initial?.assigneeId ?? defaultAssigneeId ?? me.id)
   const [due, setDue] = useState(toLocalInput(initial?.dueAt))
   const [priority, setPriority] = useState<Priority>(initial?.priority ?? 'medium')
   const [column, setColumn] = useState<ColumnId>(initialColumn)
@@ -61,6 +68,10 @@ export function TaskForm({
     (initial?.attachments ?? []).map((meta) => ({ meta })),
   )
   const [fileError, setFileError] = useState('')
+  const [linkOpen, setLinkOpen] = useState(false)
+  const [linkUrl, setLinkUrl] = useState('')
+  const [linkTitle, setLinkTitle] = useState('')
+  const [linkError, setLinkError] = useState('')
   const [saving, setSaving] = useState(false)
   const fileInput = useRef<HTMLInputElement>(null)
 
@@ -102,13 +113,37 @@ export function TaskForm({
     if (fileInput.current) fileInput.current.value = ''
   }
 
+  const addLink = () => {
+    const url = normalizeUrl(linkUrl)
+    if (!url) return setLinkError('Enter a valid web address, e.g. figma.com/file/…')
+    setFiles((fs) => [
+      ...fs,
+      { meta: { id: crypto.randomUUID(), name: linkTitle.trim() || hostOf(url), size: 0, type: 'text/uri-list', url } },
+    ])
+    setLinkUrl('')
+    setLinkTitle('')
+    setLinkError('')
+    setLinkOpen(false)
+  }
+
+  /** Enter in the link fields adds the link instead of submitting the whole form. */
+  const onLinkKey = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Enter') {
+      e.preventDefault()
+      addLink()
+    } else if (e.key === 'Escape') {
+      e.stopPropagation()
+      setLinkOpen(false)
+    }
+  }
+
   const submit = async (e: FormEvent) => {
     e.preventDefault()
     if (!title.trim() || saving) return
     setSaving(true)
     try {
       // Store newly added files first, so the task never points at a missing file.
-      await Promise.all(files.filter((f) => f.file).map((f) => putFile(f.meta.id, f.file!)))
+      await Promise.all(files.filter((f) => f.file).map((f) => putFile(attachmentPath(taskId, f.meta.id), f.file!)))
     } catch {
       setFileError('Couldn’t upload attachments. Check your connection and try again.')
       setSaving(false)
@@ -171,8 +206,15 @@ export function TaskForm({
 
         <Field label="Assignee" chevron>
           {(id) => (
-            <select id={id} value={assigneeId} onChange={(e) => setAssigneeId(e.target.value)} className={selectCls}>
-              {members.map((m) => (
+            <select
+              id={id}
+              value={assigneeId}
+              onChange={(e) => setAssigneeId(e.target.value)}
+              disabled={!isAdmin}
+              title={isAdmin ? undefined : 'Only admins can assign tasks to others'}
+              className={clsx(selectCls, !isAdmin && 'cursor-default opacity-100')}
+            >
+              {(isAdmin ? members : members.filter((m) => m.id === me.id)).map((m) => (
                 <option key={m.id} value={m.id}>
                   {m.id === me.id ? `${m.name} (You)` : m.name}
                 </option>
@@ -300,9 +342,15 @@ export function TaskForm({
                     className="overflow-hidden"
                   >
                     <div className="flex items-center gap-2 py-1 text-[14px]">
-                      <PaperclipIcon className="size-3.5 shrink-0 text-ink-3" />
+                      {f.meta.url ? (
+                        <LinkIcon className="size-3.5 shrink-0 text-accent" />
+                      ) : (
+                        <PaperclipIcon className="size-3.5 shrink-0 text-ink-3" />
+                      )}
                       <span className="min-w-0 flex-1 truncate">{f.meta.name}</span>
-                      <span className="shrink-0 text-[12px] text-ink-3 tabular-nums">{formatSize(f.meta.size)}</span>
+                      <span className="max-w-[40%] shrink-0 truncate text-[12px] text-ink-3 tabular-nums">
+                        {f.meta.url ? hostOf(f.meta.url) : formatSize(f.meta.size)}
+                      </span>
                       <button
                         type="button"
                         onClick={() => setFiles((fs) => fs.filter((x) => x !== f))}
@@ -325,12 +373,81 @@ export function TaskForm({
                 onChange={(e) => addFiles(e.target.files)}
                 className="sr-only"
               />
-              <label
-                htmlFor={id}
-                className="mt-1 inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-control px-3 py-1 text-[13px] text-ink transition-[background-color,transform] hover:bg-control-hover active:scale-95"
-              >
-                <span className="text-[15px] leading-none">+</span> Add files
-              </label>
+              <AnimatePresence initial={false}>
+                {linkOpen && (
+                  <motion.div
+                    initial={{ opacity: 0, height: 0 }}
+                    animate={{ opacity: 1, height: 'auto' }}
+                    exit={{ opacity: 0, height: 0 }}
+                    transition={{ type: 'spring', stiffness: 500, damping: 40 }}
+                    className="overflow-hidden"
+                  >
+                    <div className="mt-1.5 flex flex-col gap-1.5 rounded-xl bg-control/60 p-2 sm:flex-row sm:items-center">
+                      <input
+                        autoFocus
+                        type="url"
+                        inputMode="url"
+                        aria-label="Link address"
+                        placeholder="Paste a link (https://…)"
+                        value={linkUrl}
+                        onChange={(e) => {
+                          setLinkUrl(e.target.value)
+                          setLinkError('')
+                        }}
+                        onKeyDown={onLinkKey}
+                        className="min-w-0 flex-[2] rounded-lg bg-field px-2.5 py-1.5 text-[14px] outline-none placeholder:text-ink-3 focus:shadow-[0_0_0_2px_var(--accent)]"
+                      />
+                      <input
+                        aria-label="Link title (optional)"
+                        placeholder="Title (optional)"
+                        value={linkTitle}
+                        maxLength={120}
+                        onChange={(e) => setLinkTitle(e.target.value)}
+                        onKeyDown={onLinkKey}
+                        className="min-w-0 flex-1 rounded-lg bg-field px-2.5 py-1.5 text-[14px] outline-none placeholder:text-ink-3 focus:shadow-[0_0_0_2px_var(--accent)]"
+                      />
+                      <div className="flex shrink-0 gap-1.5">
+                        <button
+                          type="button"
+                          onClick={addLink}
+                          disabled={!linkUrl.trim()}
+                          className="flex-1 rounded-lg bg-fab px-3 py-1.5 text-[13px] text-fab-ink transition-[opacity,transform] active:scale-95 disabled:opacity-40"
+                        >
+                          Add
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setLinkOpen(false)
+                            setLinkError('')
+                          }}
+                          className="rounded-lg px-2.5 py-1.5 text-[13px] text-ink-2 hover:bg-control-hover"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </div>
+                    {linkError && <p className="mt-1 text-[12px] text-[var(--p-high)]">{linkError}</p>}
+                  </motion.div>
+                )}
+              </AnimatePresence>
+              <div className="mt-1.5 flex flex-wrap gap-1.5">
+                <label
+                  htmlFor={id}
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-control px-3 py-1 text-[13px] text-ink transition-[background-color,transform] hover:bg-control-hover active:scale-95"
+                >
+                  <span className="text-[15px] leading-none">+</span> Add files
+                </label>
+                {!linkOpen && (
+                  <button
+                    type="button"
+                    onClick={() => setLinkOpen(true)}
+                    className="inline-flex items-center gap-1.5 rounded-full bg-control px-3 py-1 text-[13px] text-ink transition-[background-color,transform] hover:bg-control-hover active:scale-95"
+                  >
+                    <LinkIcon className="size-3.5" /> Add link
+                  </button>
+                )}
+              </div>
               {fileError && <p className="mt-1 text-[12px] text-[var(--p-high)]">{fileError}</p>}
             </div>
           )}

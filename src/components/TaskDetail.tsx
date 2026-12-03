@@ -36,7 +36,15 @@ interface Props {
 
 export function TaskDetail({ task, column, board, range, onEdit, onClose, onOpenTask, onDelete, initialPreview }: Props) {
   const [confirmDelete, setConfirmDelete] = useState(false)
-  const { member, memberName, me } = useAccount()
+  const { member, memberName, me, canEditTask, canDeleteTask } = useAccount()
+  const canEdit = canEditTask(task)
+  const canDelete = canDeleteTask(task)
+  const lockNote =
+    task.assigneeId === me.id
+      ? `Assigned by ${memberName(task.assignerId, 'a former teammate')}. Only they can change the details. You can still move it between columns.`
+      : task.assigneeId
+        ? `This is ${memberName(task.assigneeId)}’s task. You can view it but not change it.`
+        : 'This task is unassigned. Only an admin can change it.'
   const person = (id: string, emptyLabel?: string) => (
     <span className="flex items-center justify-end gap-2">
       <Avatar member={member(id)} size={22} />
@@ -142,6 +150,18 @@ export function TaskDetail({ task, column, board, range, onEdit, onClose, onOpen
 
       {/* Footer — pinned to the bottom of the window so Edit is always reachable */}
       <div className="sticky bottom-0 -mx-5 mt-6 flex items-center gap-2.5 border-t border-[var(--line)] bg-[var(--sheet)] px-5 py-3 backdrop-blur-xl md:-mx-9 md:-mb-7 md:px-9 md:py-5">
+        {!canEdit && (
+          <p className="flex min-w-0 items-start gap-2 text-[13px] leading-snug text-ink-2">
+            <svg viewBox="0 0 16 16" className="mt-0.5 size-3.5 shrink-0 text-ink-3" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden>
+              <rect x="3.5" y="7" width="9" height="6.5" rx="1.5" />
+              <path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" />
+            </svg>
+            <span>
+              {lockNote}
+            </span>
+          </p>
+        )}
+        {canDelete && (
         <AnimatePresence mode="wait" initial={false}>
           {confirmDelete ? (
             <motion.div
@@ -182,7 +202,9 @@ export function TaskDetail({ task, column, board, range, onEdit, onClose, onOpen
             </motion.button>
           )}
         </AnimatePresence>
+        )}
         <div className="flex-1" />
+        {canEdit && (
         <button
           type="button"
           onClick={onEdit}
@@ -193,6 +215,7 @@ export function TaskDetail({ task, column, board, range, onEdit, onClose, onOpen
           </svg>
           Edit
         </button>
+        )}
       </div>
     </div>
   )

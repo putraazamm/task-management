@@ -44,9 +44,36 @@ interface Props {
   isCurrent: boolean
   sortMode: SortMode | null
   onSort: (mode: SortMode) => void
+  /** Whose board is shown, and the choices to switch between */
+  views: ViewOption[]
+  view: string
+  onView: (id: string) => void
 }
 
-export function Header({ me, org, onOpenSettings, mode, onMode, label, direction, onShift, onToday, isCurrent, sortMode, onSort }: Props) {
+export interface ViewOption {
+  id: string
+  label: string
+  /** Absent for the combined "Everyone" board */
+  member?: Member
+}
+
+export function Header({
+  me,
+  org,
+  onOpenSettings,
+  mode,
+  onMode,
+  label,
+  direction,
+  onShift,
+  onToday,
+  isCurrent,
+  sortMode,
+  onSort,
+  views,
+  view,
+  onView,
+}: Props) {
   return (
     <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3 px-4 pt-[max(16px,env(safe-area-inset-top))] pb-4 md:px-8 md:pt-6 lg:px-[6%]">
       <motion.div
@@ -84,8 +111,11 @@ export function Header({ me, org, onOpenSettings, mode, onMode, label, direction
         initial={{ opacity: 0, y: -6 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ type: 'spring', stiffness: 300, damping: 30, delay: 0.05 }}
-        className="flex w-full flex-wrap items-center gap-2 md:w-auto md:flex-nowrap md:gap-3"
+        className="flex w-full flex-wrap items-center gap-2 md:w-auto md:justify-end md:gap-3 xl:flex-nowrap"
       >
+        {/* Whose board — first row on phones, left of Day/Week/Month on desktop */}
+        <PersonSwitch views={views} view={view} onView={onView} />
+
         {/* Date stepper — full width row on phones */}
         <div className="flex w-full items-center gap-1.5 md:order-2 md:w-auto">
           <button type="button" aria-label={`Previous ${mode}`} onClick={() => onShift(-1)} className={clsx(pill, 'grid size-8 shrink-0 place-items-center text-ink-2')}>
@@ -229,6 +259,124 @@ function SortMenu({ sortMode, onSort }: { sortMode: SortMode | null; onSort: (mo
               </button>
             ))}
           </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  )
+}
+
+const GroupIcon = () => (
+  <span className="grid size-5 shrink-0 place-items-center rounded-full bg-[var(--card)] text-ink-2 shadow-[0_0_0_0.5px_var(--line)]" aria-hidden>
+    <svg viewBox="0 0 16 16" className="size-3.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
+      <circle cx="6" cy="6" r="2.2" />
+      <circle cx="11" cy="6.8" r="1.8" />
+      <path d="M2.5 13c.4-2.2 1.8-3.3 3.5-3.3s3.1 1.1 3.5 3.3M9.6 10.3c.4-.3.9-.5 1.4-.5 1.4 0 2.4.9 2.7 2.7" />
+    </svg>
+  </span>
+)
+
+const ViewIcon = ({ option }: { option: ViewOption }) =>
+  option.member ? <Avatar member={option.member} size={20} /> : <GroupIcon />
+
+/** Switch between Everyone / My tasks / each teammate: arrows step, the name opens a list. */
+function PersonSwitch({ views, view, onView }: { views: ViewOption[]; view: string; onView: (id: string) => void }) {
+  const [open, setOpen] = useState(false)
+  const [direction, setDirection] = useState(0)
+  const ref = useRef<HTMLDivElement>(null)
+  const index = Math.max(0, views.findIndex((v) => v.id === view))
+  const current = views[index]
+
+  useEffect(() => {
+    if (!open) return
+    const close = (e: PointerEvent) => !ref.current?.contains(e.target as Node) && setOpen(false)
+    const esc = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false)
+    document.addEventListener('pointerdown', close)
+    document.addEventListener('keydown', esc)
+    return () => {
+      document.removeEventListener('pointerdown', close)
+      document.removeEventListener('keydown', esc)
+    }
+  }, [open])
+
+  const step = (dir: number) => {
+    setDirection(dir)
+    onView(views[(index + dir + views.length) % views.length].id)
+  }
+  const choose = (id: string) => {
+    const to = views.findIndex((v) => v.id === id)
+    setDirection(to > index ? 1 : -1)
+    onView(id)
+    setOpen(false)
+  }
+
+  if (!current) return null
+
+  return (
+    <div ref={ref} className="relative flex w-full items-center gap-1.5 md:order-0 md:w-auto">
+      <button type="button" aria-label="Previous board" onClick={() => step(-1)} className={clsx(pill, 'grid size-8 shrink-0 place-items-center text-ink-2')}>
+        <Chevron dir="left" />
+      </button>
+      <button
+        type="button"
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        aria-label={`Showing ${current.label}. Choose whose board to view`}
+        onClick={() => setOpen((o) => !o)}
+        className={clsx(pill, 'relative h-8 flex-1 overflow-hidden px-3 text-[13px] md:w-[168px] md:flex-none')}
+      >
+        <AnimatePresence initial={false} custom={direction} mode="popLayout">
+          <motion.span
+            key={current.id}
+            custom={direction}
+            variants={{
+              enter: (d: number) => ({ opacity: 0, x: d * 20 }),
+              center: { opacity: 1, x: 0 },
+              exit: (d: number) => ({ opacity: 0, x: d * -20 }),
+            }}
+            initial="enter"
+            animate="center"
+            exit="exit"
+            transition={{ type: 'spring', stiffness: 420, damping: 36 }}
+            className="absolute inset-0 flex items-center justify-center gap-2 px-3"
+          >
+            <ViewIcon option={current} />
+            <span className="truncate">{current.label}</span>
+            <Chevron dir="down" />
+          </motion.span>
+        </AnimatePresence>
+      </button>
+      <button type="button" aria-label="Next board" onClick={() => step(1)} className={clsx(pill, 'grid size-8 shrink-0 place-items-center text-ink-2')}>
+        <Chevron dir="right" />
+      </button>
+
+      <AnimatePresence>
+        {open && (
+          <motion.ul
+            role="listbox"
+            aria-label="Whose board"
+            initial={{ opacity: 0, scale: 0.95, y: -4 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.97, y: -2, transition: { duration: 0.12 } }}
+            transition={{ type: 'spring', stiffness: 500, damping: 32 }}
+            style={{ transformOrigin: 'top center' }}
+            className="scroll-thin absolute top-full left-1/2 z-40 mt-2 max-h-[60vh] w-60 -translate-x-1/2 overflow-y-auto rounded-2xl bg-[var(--sheet)] p-1 shadow-[var(--shadow-lift)] backdrop-blur-xl"
+          >
+            {views.map((v) => (
+              <li key={v.id}>
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected={v.id === view}
+                  onClick={() => choose(v.id)}
+                  className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-[14px] text-ink hover:bg-control-hover"
+                >
+                  <ViewIcon option={v} />
+                  <span className="min-w-0 flex-1 truncate">{v.label}</span>
+                  {v.id === view && <span className="text-accent">✓</span>}
+                </button>
+              </li>
+            ))}
+          </motion.ul>
         )}
       </AnimatePresence>
     </div>

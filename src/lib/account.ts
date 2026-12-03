@@ -94,6 +94,13 @@ export function useAccountState(session: Session) {
       org: org as Org,
       member: byId,
       /** Name for a member id; `emptyLabel` when the id is blank (e.g. their account was removed). */
+      /** Mirrors the database rules: admins edit anything; teammates edit tasks they created. */
+      canEditTask: (t: { assignerId: string }) => isAdmin || (!!me && t.assignerId === me.id),
+      /** Admins move anything; teammates move tasks assigned to them. */
+      canMoveTask: (t: { assigneeId: string }) => isAdmin || (!!me && t.assigneeId === me.id),
+      /** Admins delete anything; teammates delete tasks they created for themselves. */
+      canDeleteTask: (t: { assignerId: string; assigneeId: string }) =>
+        isAdmin || (!!me && t.assignerId === me.id && t.assigneeId === me.id),
       memberName: (id: string, emptyLabel = 'Unassigned') => (id ? (byId(id)?.name ?? 'Former teammate') : emptyLabel),
 
       updateMe: async (patch: Partial<Pick<Member, 'name' | 'avatar'>>) => {

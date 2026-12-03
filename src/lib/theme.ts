@@ -41,3 +41,32 @@ export function useTheme() {
 
   return [pref, setPref] as const
 }
+
+export type BackgroundPref = 'blank' | 'grid' | 'dotted'
+const BG_KEY = 'taskie.background'
+
+function readBackground(): BackgroundPref {
+  try {
+    const v = localStorage.getItem(BG_KEY)
+    if (v === 'blank' || v === 'grid' || v === 'dotted') return v
+  } catch {
+    /* ignore */
+  }
+  return 'blank'
+}
+
+/** Background pattern behind the board, for this device. */
+export function useBackground() {
+  const [bg, setBg] = useState<BackgroundPref>(readBackground)
+
+  useEffect(() => {
+    document.documentElement.dataset.bg = bg
+    try {
+      localStorage.setItem(BG_KEY, bg)
+    } catch {
+      /* ignore */
+    }
+  }, [bg])
+
+  return [bg, setBg] as const
+}

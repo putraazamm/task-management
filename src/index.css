@@ -2,6 +2,8 @@
 
 /* ---------- Design tokens (light) ---------- */
 :root {
+  --pattern-line: rgba(0, 0, 0, 0.055);
+  --pattern-dot: rgba(0, 0, 0, 0.16);
   --bg: #ffffff;
   --column: #f5f5f7;
   --card: #ffffff;
@@ -40,6 +42,8 @@
 
 /* ---------- Dark (set on <html> by index.html / lib/theme.ts) ---------- */
 :root[data-theme="dark"] {
+  --pattern-line: rgba(255, 255, 255, 0.07);
+  --pattern-dot: rgba(255, 255, 255, 0.17);
   --bg: #000000;
   --column: #1c1c1e;
   --card: #2c2c2e;
@@ -108,6 +112,34 @@ body {
   -moz-osx-font-smoothing: grayscale;
   -webkit-tap-highlight-color: transparent;
   overscroll-behavior: none;
+}
+
+/* ---------- Background pattern (Settings → Appearance) ----------
+   Two fixed layers behind the app; the active one fades in. Set via
+   <html data-bg="blank|grid|dotted"> (index.html applies it before first paint). */
+body::before,
+body::after {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 400ms ease;
+}
+body::before {
+  background-image:
+    linear-gradient(var(--pattern-line) 1px, transparent 1px),
+    linear-gradient(90deg, var(--pattern-line) 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+body::after {
+  background-image: radial-gradient(var(--pattern-dot) 1.2px, transparent 1.5px);
+  background-size: 20px 20px;
+}
+html[data-bg='grid'] body::before,
+html[data-bg='dotted'] body::after {
+  opacity: 1;
 }
 
 /* ---------- Thin, Apple-like scrollbars ---------- */

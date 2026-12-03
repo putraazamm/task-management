@@ -7,11 +7,12 @@ import { useTheme, type ThemePref } from './lib/theme'
 import { useBoard } from './lib/useBoard'
 import { filterBoard, getRange, rangeLabel, shiftAnchor } from './lib/range'
 import { allTasks, locate, removeTask, subtaskStats, upsertTask } from './lib/boardOps'
-import { deleteFile } from './lib/attachments'
+import { attachmentPath, deleteFile } from './lib/attachments'
 import { BoardContext } from './lib/boardContext'
 import { useMediaQuery } from './lib/useMediaQuery'
 import { Board } from './components/Board'
-import { Header, type SortMode } from './components/Header'
+import { Header, type SortMode, type ViewOption } from './components/Header'
+import { filterByPerson, type BoardView } from './lib/people'
 import { Sheet, SheetView } from './components/Sheet'
 import { TaskForm, type TaskDraft } from './components/TaskForm'
 import { TaskDetail } from './components/TaskDetail'
@@ -30,7 +31,7 @@ const comparators: Record<SortMode, (a: Task, b: Task) => number> = {
 }
 
 type Modal =
-  | { kind: 'create' }
+  | { kind: 'create'; id: string }
   | { kind: 'settings' }
   | { kind: 'view'; id: string }
   | { kind: 'edit'; id: string }
@@ -151,7 +152,26 @@ function BoardApp({
     }
   }
 
-  const visible = useMemo(() => filterBoard(board, range, draggingId ?? undefined), [board, range, draggingId])
+  // ----- Whose board -----
+  // Admins start on everyone's tasks; teammates on their own (read-only for others').
+  const [view, setView] = useState<BoardView>(() => (account.isAdmin ? 'all' : 'me'))
+  const views = useMemo<ViewOption[]>(
+    () => [
+      { id: 'all', label: 'Everyone' },
+      { id: 'me', label: 'My tasks', member: account.me },
+      ...account.members.filter((m) => m.id !== account.me.id).map((m) => ({ id: m.id, label: m.name, member: m })),
+    ],
+    [account.members, account.me],
+  )
+  // A teammate who was removed while you were viewing their board → back to yours.
+  useEffect(() => {
+    if (!views.some((v) => v.id === view)) setView('me')
+  }, [views, view])
+
+  const visible = useMemo(
+    () => filterBoard(filterByPerson(board, view, account.me.id), range, draggingId ?? undefined),
+    [board, view, account.me.id, range, draggingId],
+  )
   const subtasks = useMemo(() => subtaskStats(board), [board])
 
   const knownTags = useMemo(() => {
@@ -173,7 +193,8 @@ function BoardApp({
   // ----- Task window -----
   const openTask = useCallback((id: string) => setModal({ kind: 'view', id }), [])
   const closeModal = useCallback(() => setModal(null), [])
-  const ctx = useMemo(() => ({ openTask, range, subtasks }), [openTask, range, subtasks])
+  const { canMoveTask } = account
+  const ctx = useMemo(() => ({ openTask, range, subtasks, canMove: canMoveTask }), [openTask, range, subtasks, canMoveTask])
 
   // Deep link (?task=…&file=…) from "Copy link": open that task and preview the file.
   const [linkedPreview, setLinkedPreview] = useState<string | undefined>()
@@ -204,11 +225,15 @@ function BoardApp({
     if (taskModal && !current) setModal(null)
   }, [taskModal, current])
 
-  const createTask = (draft: TaskDraft, column: ColumnId) => {
-    const id = crypto.randomUUID()
+  const createTask = (id: string, draft: TaskDraft, column: ColumnId) => {
     setBoard((prev) => upsertTask(prev, { ...draft, id }, column))
     setModal(null)
     reveal(draft.dueAt)
+    // Make sure the new card is on the board being shown.
+    if (view !== 'all') {
+      const shown = view === 'me' ? account.me.id : view
+      if (draft.assigneeId !== shown) setView(draft.assigneeId === account.me.id ? 'me' : draft.assigneeId)
+    }
     // Bring the new card into view once the window has faded out.
     setTimeout(() => {
       scrollToColumnRef.current?.(column)
@@ -219,14 +244,15 @@ function BoardApp({
   const saveTask = (id: string, draft: TaskDraft, column: ColumnId) => {
     const before = locate(board, id)?.task
     const kept = new Set(draft.attachments?.map((a) => a.id))
-    before?.attachments?.filter((a) => !kept.has(a.id)).forEach((a) => deleteFile(a.id))
+    // Links have no stored file; only files need deleting.
+    before?.attachments?.filter((a) => !kept.has(a.id) && !a.url).forEach((a) => deleteFile(attachmentPath(id, a.id)))
     setBoard((prev) => upsertTask(prev, { ...draft, id }, column))
     setModal({ kind: 'view', id })
     reveal(draft.dueAt)
   }
 
   const deleteTask = (id: string) => {
-    locate(board, id)?.task.attachments?.forEach((a) => deleteFile(a.id))
+    locate(board, id)?.task.attachments?.filter((a) => !a.url).forEach((a) => deleteFile(attachmentPath(id, a.id)))
     setBoard((prev) => removeTask(prev, id))
     setModal(null)
   }
@@ -260,6 +286,9 @@ function BoardApp({
             isCurrent={isCurrent}
             sortMode={sortMode}
             onSort={sortBoard}
+            views={views}
+            view={view}
+            onView={setView}
           />
           <Board
             board={board}
@@ -273,7 +302,7 @@ function BoardApp({
         <motion.button
           type="button"
           aria-label="New task"
-          onClick={() => setModal({ kind: 'create' })}
+          onClick={() => setModal({ kind: 'create', id: crypto.randomUUID() })}
           initial={{ scale: 0, opacity: 0 }}
           animate={{ scale: 1, opacity: draggingId ? 0.3 : 1 }}
           whileHover={{ scale: 1.06 }}
@@ -292,8 +321,10 @@ function BoardApp({
               {...formProps}
               mode="create"
               initialColumn="backlog"
+              defaultAssigneeId={account.isAdmin && view !== 'all' && view !== 'me' ? view : account.me.id}
               parentOptions={parentOptions()}
-              onSubmit={createTask}
+              taskId={modal.id}
+              onSubmit={(draft, column) => createTask(modal.id, draft, column)}
               onCancel={closeModal}
             />
           )}
@@ -316,6 +347,7 @@ function BoardApp({
                 <TaskForm
                   {...formProps}
                   mode="edit"
+                  taskId={taskModal.id}
                   initial={current.task}
                   initialColumn={current.column}
                   parentOptions={parentOptions(taskModal.id)}

@@ -3,14 +3,15 @@ import { createPortal } from 'react-dom'
 import { AnimatePresence, motion, type PanInfo } from 'motion/react'
 import clsx from 'clsx'
 import type { Attachment } from '../types'
-import { formatSize, getFile } from '../lib/attachments'
+import { attachmentPath, formatSize, getFile } from '../lib/attachments'
 import { useMediaQuery } from '../lib/useMediaQuery'
-import { PaperclipIcon } from './TaskCard'
+import { LinkIcon, PaperclipIcon } from './TaskCard'
+import { hostOf, safeHref } from '../lib/links'
 import { copyText, toast } from './Toaster'
 
 // ---------- helpers ----------
 
-export function useBlobUrl(id: string) {
+export function useBlobUrl(path: string) {
   const [state, setState] = useState<{ url: string | null; blob: Blob | null; missing: boolean }>({
     url: null,
     blob: null,
@@ -19,7 +20,7 @@ export function useBlobUrl(id: string) {
   useEffect(() => {
     let url: string | null = null
     let cancelled = false
-    getFile(id)
+    getFile(path)
       .then((blob) => {
         if (cancelled) return
         if (!blob) return setState({ url: null, blob: null, missing: true })
@@ -31,7 +32,7 @@ export function useBlobUrl(id: string) {
       cancelled = true
       if (url) URL.revokeObjectURL(url)
     }
-  }, [id])
+  }, [path])
   return state
 }
 
@@ -101,15 +102,19 @@ export function AttachmentGrid({
   initialPreview?: string
 }) {
   const [preview, setPreview] = useState<Attachment | null>(
-    () => attachments.find((a) => a.id === initialPreview) ?? null,
+    () => attachments.find((a) => a.id === initialPreview && !a.url) ?? null,
   )
 
   return (
     <>
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-        {attachments.map((a) => (
-          <AttachmentTile key={a.id} taskId={taskId} attachment={a} onView={() => setPreview(a)} />
-        ))}
+        {attachments.map((a) =>
+          a.url ? (
+            <LinkTile key={a.id} attachment={a} />
+          ) : (
+            <AttachmentTile key={a.id} taskId={taskId} attachment={a} onView={() => setPreview(a)} />
+          ),
+        )}
       </div>
       <AttachmentViewer attachment={preview} taskId={taskId} onClose={() => setPreview(null)} />
     </>
@@ -125,7 +130,7 @@ function AttachmentTile({
   attachment: Attachment
   onView: () => void
 }) {
-  const { url, missing } = useBlobUrl(a.id)
+  const { url, missing } = useBlobUrl(attachmentPath(taskId, a.id))
   const [menuOpen, setMenuOpen] = useState(false)
   const tileRef = useRef<HTMLButtonElement>(null)
   const isImage = kindOf(a) === 'image'
@@ -191,6 +196,52 @@ function AttachmentTile({
   )
 }
 
+/** A web link attached to a task: opens in a new tab or copies the address. */
+function LinkTile({ attachment: a }: { attachment: Attachment }) {
+  const href = safeHref(a.url)
+  const [menuOpen, setMenuOpen] = useState(false)
+  const tileRef = useRef<HTMLButtonElement>(null)
+  const host = href ? hostOf(href) : 'Invalid link'
+
+  const actions: Action[] = [
+    { id: 'open', label: 'Open link', icon: ICONS.open, run: () => href && window.open(href, '_blank', 'noopener,noreferrer') },
+    { id: 'link', label: 'Copy link', icon: ICONS.link, run: async () => href && toast((await copyText(href)) ? 'Link copied' : 'Couldn’t copy link') },
+  ]
+
+  return (
+    <>
+      <button
+        ref={tileRef}
+        type="button"
+        disabled={!href}
+        onClick={() => setMenuOpen(true)}
+        aria-haspopup="menu"
+        aria-expanded={menuOpen}
+        title={href ?? 'This link isn’t a valid web address'}
+        className={clsx(
+          'group block w-full overflow-hidden rounded-2xl bg-field text-left shadow-[0_0_0_1px_var(--line)] transition-[transform,box-shadow] duration-200 active:scale-[0.98]',
+          menuOpen && 'shadow-[0_0_0_2px_var(--accent)]',
+          !href && 'cursor-not-allowed opacity-60',
+        )}
+      >
+        <div className="grid aspect-[4/3] place-items-center bg-[color-mix(in_srgb,var(--accent)_8%,var(--control))]">
+          <span className="flex w-full flex-col items-center gap-1.5 text-accent">
+            <span className="grid size-10 place-items-center rounded-full bg-[var(--card)] shadow-sm transition-transform duration-300 group-hover:scale-105">
+              <LinkIcon className="size-5" />
+            </span>
+            <span className="max-w-[90%] truncate px-2 text-[11px] font-semibold tracking-wide">{host}</span>
+          </span>
+        </div>
+        <div className="px-3 py-2">
+          <p className="truncate text-[13px] text-ink">{a.name}</p>
+          <p className="truncate text-[11px] text-ink-3">Link</p>
+        </div>
+      </button>
+      <ActionMenu open={menuOpen} anchor={tileRef} title={a.name} actions={actions} disabled={false} onClose={() => setMenuOpen(false)} />
+    </>
+  )
+}
+
 // ---------- action menu ----------
 
 interface Action {
@@ -201,7 +252,7 @@ interface Action {
 }
 
 const MENU_W = 220
-const MENU_H = 4 * 40 + 8
+const ITEM_H = 40
 
 function ActionMenu({
   open,
@@ -228,13 +279,14 @@ function ActionMenu({
   const place = useCallback(() => {
     if (!anchor.current) return
     const r = anchor.current.getBoundingClientRect()
-    const below = r.bottom + 6 + MENU_H < window.innerHeight
+    const menuH = actions.length * ITEM_H + 8
+    const below = r.bottom + 6 + menuH < window.innerHeight
     setPos({
-      top: below ? r.bottom + 6 : r.top - 6 - MENU_H,
+      top: below ? r.bottom + 6 : r.top - 6 - menuH,
       left: Math.min(Math.max(8, r.left), window.innerWidth - MENU_W - 8),
       origin: below ? 'top left' : 'bottom left',
     })
-  }, [anchor])
+  }, [anchor, actions.length])
 
   useLayoutEffect(() => {
     if (open && !isPhone) place()
@@ -363,7 +415,7 @@ export function AttachmentViewer({
 }
 
 function ViewerBody({ attachment: a, taskId, onClose }: { attachment: Attachment; taskId: string; onClose: () => void }) {
-  const { url, blob, missing } = useBlobUrl(a.id)
+  const { url, blob, missing } = useBlobUrl(attachmentPath(taskId, a.id))
   const kind = kindOf(a)
   const [text, setText] = useState<string | null>(null)
 

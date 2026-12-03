@@ -3,7 +3,7 @@ import { AnimatePresence, motion } from 'motion/react'
 import clsx from 'clsx'
 import { useAccount } from '../lib/account'
 import type { Member } from '../types'
-import type { ThemePref } from '../lib/theme'
+import { useBackground, type BackgroundPref, type ThemePref } from '../lib/theme'
 import { Avatar } from './Avatar'
 import { CloseButton } from './Sheet'
 import { copyText, toast } from './Toaster'
@@ -161,6 +161,8 @@ export function SettingsPanel({
 
       <Section title="Appearance">
         <ThemeSwitch value={theme} onChange={onTheme} />
+        <p className="mt-4 mb-2 px-1 text-[13px] text-ink-2">Background</p>
+        <BackgroundPicker />
       </Section>
 
       <PasswordSection />
@@ -527,6 +529,57 @@ const THEMES: { id: ThemePref; label: string }[] = [
   { id: 'light', label: 'Light' },
   { id: 'dark', label: 'Dark' },
 ]
+
+const BACKGROUNDS: { id: BackgroundPref; label: string; preview?: React.CSSProperties }[] = [
+  { id: 'blank', label: 'Blank' },
+  {
+    id: 'grid',
+    label: 'Grid',
+    preview: {
+      backgroundImage:
+        'linear-gradient(var(--pattern-line) 1px, transparent 1px), linear-gradient(90deg, var(--pattern-line) 1px, transparent 1px)',
+      backgroundSize: '12px 12px',
+    },
+  },
+  {
+    id: 'dotted',
+    label: 'Dotted',
+    preview: { backgroundImage: 'radial-gradient(var(--pattern-dot) 1px, transparent 1.3px)', backgroundSize: '10px 10px' },
+  },
+]
+
+/** Background pattern behind the board (saved on this device). */
+function BackgroundPicker() {
+  const [bg, setBg] = useBackground()
+  return (
+    <div role="radiogroup" aria-label="Background" className="grid grid-cols-3 gap-2.5">
+      {BACKGROUNDS.map((b) => (
+        <button
+          key={b.id}
+          type="button"
+          role="radio"
+          aria-checked={bg === b.id}
+          onClick={() => setBg(b.id)}
+          className="group flex flex-col items-center gap-1.5 outline-none"
+        >
+          <span
+            className={clsx(
+              'relative block h-16 w-full overflow-hidden rounded-xl bg-[var(--bg)] transition-[box-shadow,transform] duration-200 group-active:scale-[0.97]',
+              bg === b.id ? 'shadow-[0_0_0_2px_var(--accent)]' : 'shadow-[0_0_0_1px_var(--line)] group-hover:shadow-[0_0_0_1px_var(--ink-3)]',
+            )}
+            style={b.preview}
+          >
+            {/* tiny column + card, so the preview reads as the board */}
+            <span className="absolute top-2.5 left-3 h-9 w-7 rounded-md bg-column" />
+            <span className="absolute top-2.5 left-11 h-9 w-7 rounded-md bg-column" />
+            <span className="absolute top-3.5 left-[14px] h-2.5 w-5 rounded-[3px] bg-card shadow-sm" />
+          </span>
+          <span className={clsx('text-[13px] transition-colors', bg === b.id ? 'text-ink' : 'text-ink-2')}>{b.label}</span>
+        </button>
+      ))}
+    </div>
+  )
+}
 
 function ThemeSwitch({ value, onChange }: { value: ThemePref; onChange: (t: ThemePref) => void }) {
   return (

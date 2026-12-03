@@ -39,6 +39,12 @@ export const PaperclipIcon = ({ className = 'size-3' }: { className?: string }) 
   </svg>
 )
 
+export const LinkIcon = ({ className = 'size-3' }: { className?: string }) => (
+  <svg viewBox="0 0 20 20" className={className} fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+    <path d="M8.5 11.5a3.5 3.5 0 0 0 5 0l2.5-2.5a3.5 3.5 0 0 0-5-5l-1 1M11.5 8.5a3.5 3.5 0 0 0-5 0L4 11a3.5 3.5 0 0 0 5 5l1-1" />
+  </svg>
+)
+
 export const SubtaskIcon = ({ className = 'size-3' }: { className?: string }) => (
   <svg viewBox="0 0 16 16" className={className} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
     <path d="M4 2.5v7a2 2 0 0 0 2 2h6M9.5 9l2.5 2.5L9.5 14" />
@@ -113,10 +119,12 @@ export const SortableTaskCard = memo(function SortableTaskCard({
   index: number
   carried: boolean
 }) {
-  const { openTask } = useBoardCtx()
+  const { openTask, canMove } = useBoardCtx()
+  const locked = !canMove(task)
   const { setNodeRef, attributes, listeners, transform, transition, isDragging } = useSortable({
     id: task.id,
     data: { type: 'task' },
+    disabled: locked,
   })
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
@@ -138,8 +146,10 @@ export const SortableTaskCard = memo(function SortableTaskCard({
       {...listeners}
       onKeyDown={onKeyDown}
       onClick={() => !justDragged() && openTask(task.id)}
-      aria-roledescription="Draggable task"
-      aria-label={`${task.title}. Press Enter to open, Space to move.`}
+      // Locked cards can't be dragged but still open, so don't announce them as disabled.
+      aria-disabled={false}
+      aria-roledescription={locked ? 'Task' : 'Draggable task'}
+      aria-label={`${task.title}. Press Enter to open${locked ? '' : ', Space to move'}.`}
     >
       <motion.div
         initial={{ opacity: 0, y: 10, scale: 0.97 }}
@@ -150,7 +160,7 @@ export const SortableTaskCard = memo(function SortableTaskCard({
           damping: 30,
           delay: Math.min(index, 8) * 0.035,
         }}
-        className="relative cursor-pointer active:cursor-grabbing"
+        className={clsx('relative cursor-pointer', !locked && 'active:cursor-grabbing')}
       >
         <div
           className={clsx(
