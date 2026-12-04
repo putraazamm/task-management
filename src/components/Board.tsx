@@ -43,6 +43,8 @@ interface Props {
   onDraggingChange: (activeId: string | null) => void
   /** Imperative handle so the app can bring a column into view (e.g. after creating a task). */
   scrollToColumnRef: React.RefObject<((id: ColumnId) => void) | null>
+  /** A card was dropped into Done from another column; `before` is the board as it was before the drag. */
+  onMovedToDone?: (taskId: string, before: BoardData) => void
 }
 
 const dropAnimation: DropAnimation = {
@@ -60,7 +62,7 @@ const findColumn = (board: BoardData, id: UniqueIdentifier): ColumnId | undefine
   return COLUMNS.find((c) => board[c.id].some((t) => t.id === id))?.id
 }
 
-export function Board({ board, visible, setBoard, onDraggingChange, scrollToColumnRef }: Props) {
+export function Board({ board, visible, setBoard, onDraggingChange, scrollToColumnRef, onMovedToDone }: Props) {
   const [activeTask, setActiveTask] = useState<Task | null>(null)
   const [activeColumnIndex, setActiveColumnIndex] = useState(0)
   const scrollerRef = useRef<HTMLDivElement>(null)
@@ -236,6 +238,12 @@ export function Board({ board, visible, setBoard, onDraggingChange, scrollToColu
           setBoard((prev) => ({ ...prev, [col]: arrayMove(prev[col], from, to) }))
         }
       }
+    }
+    // Entered Done from another column → let the app ask "Are you sure?" before saving.
+    // Called before finish() so saving stays paused without a gap.
+    const before = snapshotRef.current
+    if (col === 'done' && before && findColumn(before, active.id) !== 'done') {
+      onMovedToDone?.(String(active.id), before)
     }
     finish()
   }

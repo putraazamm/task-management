@@ -11,3 +11,10 @@ export function filterByPerson(board: Board, view: BoardView, meId: string): Boa
   for (const c of COLUMNS) out[c.id] = board[c.id].filter((t) => t.assigneeId === who)
   return out
 }
+
+/** Only the tasks on one department's board. */
+export function filterByDepartment(board: Board, departmentId: string): Board {
+  const out = {} as Board
+  for (const c of COLUMNS) out[c.id] = board[c.id].filter((t) => t.departmentId === departmentId)
+  return out
+}

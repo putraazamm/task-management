@@ -93,12 +93,15 @@ export function useBoard(paused: boolean) {
   useEffect(() => {
     if (!loaded || paused) return
     const rows = boardRows(board)
-    const upserts = [...rows.values()].filter((r) => saved.current.get(r.id) !== rowKey(r))
+    const changed = [...rows.values()].filter((r) => saved.current.get(r.id) !== rowKey(r))
+    // Tasks the server already has are updated; the rest are new.
+    const inserts = changed.filter((r) => !saved.current.has(r.id))
+    const updates = changed.filter((r) => saved.current.has(r.id))
     const deletes = [...saved.current.keys()].filter((id) => !rows.has(id))
-    if (!upserts.length && !deletes.length) return
-    for (const r of upserts) saved.current.set(r.id, rowKey(r))
+    if (!changed.length && !deletes.length) return
+    for (const r of changed) saved.current.set(r.id, rowKey(r))
     for (const id of deletes) saved.current.delete(id)
-    writeChanges(upserts, deletes).catch(() => {
+    writeChanges(inserts, updates, deletes).catch(() => {
       toast('Couldn’t save your change. Reloading the board…')
       load()
     })

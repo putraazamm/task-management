@@ -1,9 +1,8 @@
-// Admin-only account management for the invite-only task board.
-//   POST { action: "create", email, name }  -> creates a teammate with a temporary password
-//   POST { action: "reset", userId }        -> issues a new temporary password
-//   POST { action: "remove", userId }       -> deletes the teammate's account (tasks are kept)
-// The temporary password is returned once so the admin can pass it on; the
-// teammate changes it in Settings. (No email needed, so it works without SMTP.)
+// Company-admin account management (scoped to the admin's own company).
+//   POST { action: "create", email, name, departmentId, role? } -> new teammate + temporary password
+//   POST { action: "reset", userId }                          -> new temporary password
+//   POST { action: "remove", userId }                         -> deletes the teammate's account (tasks are kept)
+// Temporary passwords are returned once so the admin can pass them on (no email/SMTP needed).
 import { createClient } from 'npm:@supabase/supabase-js@2'
 
 const cors = {
@@ -32,27 +31,45 @@ Deno.serve(async (req) => {
     auth: { persistSession: false, autoRefreshToken: false },
   })
 
-  // Who is calling, and are they an admin?
+  // Who is calling, and are they an admin of an active company?
   const token = req.headers.get('Authorization')?.replace(/^Bearer\s+/i, '')
   if (!token) return json({ error: 'Not signed in' }, 401)
   const { data: caller, error: callerError } = await admin.auth.getUser(token)
   if (callerError || !caller.user) return json({ error: 'Not signed in' }, 401)
 
-  const { data: profile } = await admin.from('profiles').select('role').eq('id', caller.user.id).single()
-  if (profile?.role !== 'admin') return json({ error: 'Only an admin can manage teammates' }, 403)
+  const { data: me } = await admin
+    .from('profiles')
+    .select('role, company_id, companies(status)')
+    .eq('id', caller.user.id)
+    .single()
+  const companyActive = (me?.companies as { status?: string } | null)?.status === 'active'
+  if (me?.role !== 'admin' || !me.company_id || !companyActive) {
+    return json({ error: 'Only an admin can manage teammates' }, 403)
+  }
+  const companyId = me.company_id as string
 
-  let body: { action?: string; email?: string; name?: string; userId?: string }
+  let body: { action?: string; email?: string; name?: string; userId?: string; departmentId?: string; role?: string }
   try {
     body = await req.json()
   } catch {
     return json({ error: 'Invalid request' }, 400)
   }
 
+  /** The target must be someone in the caller's own company (never another company). */
+  const sameCompany = async (userId?: string) => {
+    if (!userId) return false
+    const { data } = await admin.from('profiles').select('company_id').eq('id', userId).single()
+    return data?.company_id === companyId
+  }
+
   if (body.action === 'create') {
     const email = body.email?.trim().toLowerCase() ?? ''
     const name = body.name?.trim() ?? ''
+    const role = body.role === 'admin' ? 'admin' : 'member'
     if (!EMAIL_RE.test(email)) return json({ error: 'Enter a valid email address' }, 400)
     if (name.length < 1 || name.length > 40) return json({ error: 'Name must be 1–40 characters' }, 400)
+    const { data: dept } = await admin.from('departments').select('company_id').eq('id', body.departmentId ?? '').maybeSingle()
+    if (dept?.company_id !== companyId) return json({ error: 'Choose a department' }, 400)
 
     const password = tempPassword()
     const { data, error } = await admin.auth.admin.createUser({
@@ -67,24 +84,32 @@ Deno.serve(async (req) => {
       const exists = /already|registered|exists/i.test(error.message)
       return json({ error: exists ? 'Someone with that email already has an account' : error.message }, exists ? 409 : 400)
     }
+    const { error: profileError } = await admin
+      .from('profiles')
+      .update({ company_id: companyId, department_id: body.departmentId, role })
+      .eq('id', data.user.id)
+    if (profileError) {
+      await admin.auth.admin.deleteUser(data.user.id)
+      return json({ error: 'Couldn’t set up the account. Nothing was created.' }, 500)
+    }
     return json({ id: data.user.id, email, name, tempPassword: password })
   }
 
   if (body.action === 'reset') {
-    if (!body.userId) return json({ error: 'Missing teammate' }, 400)
     if (body.userId === caller.user.id) return json({ error: 'Change your own password in Settings' }, 400)
+    if (!(await sameCompany(body.userId))) return json({ error: 'Teammate not found' }, 404)
     const password = tempPassword()
-    const { error } = await admin.auth.admin.updateUserById(body.userId, { password })
+    const { error } = await admin.auth.admin.updateUserById(body.userId!, { password })
     if (error) return json({ error: error.message }, 400)
     return json({ tempPassword: password })
   }
 
   if (body.action === 'remove') {
-    if (!body.userId) return json({ error: 'Missing teammate' }, 400)
     if (body.userId === caller.user.id) return json({ error: 'You can’t remove yourself' }, 400)
+    if (!(await sameCompany(body.userId))) return json({ error: 'Teammate not found' }, 404)
     // Deleting the auth user cascades to their profile; their tasks stay,
     // with assignee/assigner set to null. Access ends at once (RLS requires a profile).
-    const { error } = await admin.auth.admin.deleteUser(body.userId)
+    const { error } = await admin.auth.admin.deleteUser(body.userId!)
     if (error) return json({ error: error.message }, 400)
     return json({ removed: true })
   }

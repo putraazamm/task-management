@@ -27,26 +27,28 @@ export function SettingsPanel({
   onClose,
   theme,
   onTheme,
+  onOpenOwner,
 }: {
   onClose: () => void
   theme: ThemePref
   onTheme: (t: ThemePref) => void
+  /** Present only for the Taskie owner */
+  onOpenOwner?: () => void
 }) {
   const account = useAccount()
-  const { me, isAdmin, org } = account
+  const { me, isAdmin, company: org } = account
 
   const [name, setName] = useState(me.name)
   const [avatar, setAvatar] = useState<string | undefined>(me.avatar)
-  const [company, setCompany] = useState(org.company)
-  const [department, setDepartment] = useState(org.department)
+  const [company, setCompany] = useState(org.name)
   const [photoError, setPhotoError] = useState('')
   const fileRef = useRef<HTMLInputElement>(null)
   const fileId = useId()
 
   const trimmedName = name.trim()
   const profileChanged = trimmedName !== me.name || avatar !== me.avatar
-  const orgChanged = isAdmin && (company.trim() !== org.company || department.trim() !== org.department)
-  const valid = trimmedName.length > 0 && (!isAdmin || (company.trim() && department.trim()))
+  const orgChanged = isAdmin && company.trim() !== org.name
+  const valid = trimmedName.length > 0 && (!isAdmin || company.trim().length > 0)
   const dirty = profileChanged || orgChanged
 
   const pickPhoto = async (file?: File) => {
@@ -71,7 +73,7 @@ export function SettingsPanel({
     setSaveError('')
     try {
       if (profileChanged) await account.updateMe({ name: trimmedName, avatar })
-      if (orgChanged) await account.updateOrg({ company: company.trim(), department: department.trim() })
+      if (orgChanged) await account.renameCompany(company.trim())
       toast('Settings saved')
       onClose()
     } catch (err) {
@@ -142,22 +144,21 @@ export function SettingsPanel({
 
       <Section
         title="Organization"
-        footer={isAdmin ? 'Shown under the welcome message for everyone on the team.' : 'Only an admin can change these.'}
+        footer={isAdmin ? 'Shown under the welcome message for everyone in your company.' : 'Only an admin can change these.'}
       >
         <Group>
           {isAdmin ? (
-            <>
-              <InputRow label="Company name" value={company} onChange={setCompany} maxLength={80} />
-              <InputRow label="Department team" value={department} onChange={setDepartment} maxLength={80} />
-            </>
+            <InputRow label="Company name" value={company} onChange={setCompany} maxLength={80} />
           ) : (
             <>
-              <LockedRow label="Company name" value={org.company} />
-              <LockedRow label="Department team" value={org.department} />
+              <LockedRow label="Company name" value={org.name} />
+              <LockedRow label="Department" value={account.departmentName(me.departmentId)} />
             </>
           )}
         </Group>
       </Section>
+
+      {isAdmin && <DepartmentsSection />}
 
       <Section title="Appearance">
         <ThemeSwitch value={theme} onChange={onTheme} />
@@ -168,6 +169,23 @@ export function SettingsPanel({
       <PasswordSection />
 
       {isAdmin && <TeamSection />}
+
+      {onOpenOwner && (
+        <Section title="Taskie owner" footer="Only you see this. Manage companies and their admins; task contents stay private to each company.">
+          <Group>
+            <button
+              type="button"
+              onClick={onOpenOwner}
+              className="flex min-h-11 w-full items-center justify-between px-4 text-left text-[15px] hover:bg-control-hover"
+            >
+              Owner dashboard
+              <svg viewBox="0 0 16 16" className="size-3.5 text-ink-3" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                <path d="M6 3.5 10.5 8 6 12.5" />
+              </svg>
+            </button>
+          </Group>
+        </Section>
+      )}
 
       <Section title="Account">
         <Group>
@@ -284,9 +302,146 @@ function PasswordSection() {
   )
 }
 
+/** Admins: add, rename and delete departments (a department with tasks can't be deleted). */
+function DepartmentsSection() {
+  const { departments, members, addDepartment, renameDepartment, deleteDepartment } = useAccount()
+  const [draft, setDraft] = useState('')
+  const [editing, setEditing] = useState<{ id: string; name: string } | null>(null)
+  const [confirmDelete, setConfirmDelete] = useState<string | null>(null)
+  const [error, setError] = useState('')
+
+  const run = async (fn: () => Promise<void>, done?: string) => {
+    setError('')
+    try {
+      await fn()
+      if (done) toast(done)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Something went wrong.')
+    }
+  }
+
+  const add = (e: FormEvent) => {
+    e.preventDefault()
+    const name = draft.trim()
+    if (!name) return
+    run(async () => {
+      await addDepartment(name)
+      setDraft('')
+    }, `${name} added`)
+  }
+
+  return (
+    <Section title="Departments" footer="Each department has its own board. Teammates see only their department.">
+      <Group>
+        {departments.map((d) => {
+          const people = members.filter((m) => m.departmentId === d.id).length
+          return (
+            <div key={d.id} className="flex min-h-12 items-center gap-3 px-4 py-2 text-[15px]">
+              {editing?.id === d.id ? (
+                <form
+                  className="flex min-w-0 flex-1 items-center gap-2"
+                  onSubmit={(e) => {
+                    e.preventDefault()
+                    const name = editing.name.trim()
+                    if (!name) return
+                    run(async () => {
+                      await renameDepartment(d.id, name)
+                      setEditing(null)
+                    }, 'Department renamed')
+                  }}
+                >
+                  <input
+                    autoFocus
+                    aria-label="Department name"
+                    value={editing.name}
+                    maxLength={80}
+                    onChange={(e) => setEditing({ id: d.id, name: e.target.value })}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Escape') {
+                        e.stopPropagation()
+                        setEditing(null)
+                      }
+                    }}
+                    className="min-w-0 flex-1 rounded-lg bg-control px-2 py-1 outline-none focus:shadow-[0_0_0_2px_var(--accent)]"
+                  />
+                  <button type="submit" className="text-[13px] font-medium text-accent">
+                    Save
+                  </button>
+                  <button type="button" onClick={() => setEditing(null)} className="text-[13px] text-ink-2">
+                    Cancel
+                  </button>
+                </form>
+              ) : confirmDelete === d.id ? (
+                <>
+                  <span className="min-w-0 flex-1 truncate text-[13px] text-ink-2">Delete {d.name}?</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setConfirmDelete(null)
+                      run(() => deleteDepartment(d.id), `${d.name} deleted`)
+                    }}
+                    className="text-[13px] font-medium text-[var(--p-high)]"
+                  >
+                    Delete
+                  </button>
+                  <button type="button" onClick={() => setConfirmDelete(null)} className="text-[13px] text-ink-2">
+                    Cancel
+                  </button>
+                </>
+              ) : (
+                <>
+                  <span className="min-w-0 flex-1 truncate">{d.name}</span>
+                  <span className="shrink-0 text-[12px] text-ink-3 tabular-nums">
+                    {people} {people === 1 ? 'person' : 'people'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setEditing({ id: d.id, name: d.name })}
+                    className="rounded-full px-2 py-1 text-[12px] text-accent hover:bg-control-hover"
+                  >
+                    Rename
+                  </button>
+                  {departments.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDelete(d.id)}
+                      className="rounded-full px-2 py-1 text-[12px] text-[var(--p-high)] hover:bg-control-hover"
+                    >
+                      Delete
+                    </button>
+                  )}
+                </>
+              )}
+            </div>
+          )
+        })}
+      </Group>
+      <form onSubmit={add} className="mt-2.5 flex gap-2">
+        <input
+          aria-label="New department name"
+          placeholder="New department, e.g. Marketing"
+          value={draft}
+          maxLength={80}
+          onChange={(e) => setDraft(e.target.value)}
+          className="h-10 min-w-0 flex-1 rounded-xl bg-field px-3 text-[14px] shadow-[0_0_0_1px_var(--line)] outline-none placeholder:text-ink-3 focus:shadow-[0_0_0_2px_var(--accent)]"
+        />
+        <button
+          type="submit"
+          disabled={!draft.trim()}
+          className="h-10 shrink-0 rounded-xl bg-control px-4 text-[14px] text-ink transition-[background-color,transform,opacity] hover:bg-control-hover active:scale-[0.97] disabled:opacity-40"
+        >
+          Add
+        </button>
+      </form>
+      {error && <p className="mt-2 px-1 text-[13px] text-[var(--p-high)]">{error}</p>}
+    </Section>
+  )
+}
+
 function TeamSection() {
-  const { members, me, createMember, resetMemberPassword, removeMember, setRole } = useAccount()
+  const { members, me, createMember, resetMemberPassword, removeMember, setRole, departments, setMemberDepartment } = useAccount()
   const [name, setName] = useState('')
+  const [newDept, setNewDept] = useState(me.departmentId ?? departments[0]?.id ?? '')
   const [email, setEmail] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -300,7 +455,7 @@ function TeamSection() {
     setBusy(true)
     setError('')
     try {
-      const res = await createMember(name.trim(), email.trim())
+      const res = await createMember(name.trim(), email.trim(), newDept)
       setIssued({ name: res.name, email: res.email, password: res.tempPassword })
       setName('')
       setEmail('')
@@ -359,6 +514,28 @@ function TeamSection() {
                 {m.name} {m.id === me.id && <span className="text-ink-3">(You)</span>}
               </p>
               <p className="truncate text-[12px] text-ink-3">{m.email}</p>
+              {departments.length > 1 && m.id !== me.id && (
+                <select
+                  aria-label={`${m.name}’s department`}
+                  value={m.departmentId ?? ''}
+                  onChange={async (e) => {
+                    try {
+                      await setMemberDepartment(m.id, e.target.value)
+                      toast(`${m.name} moved to ${departments.find((d) => d.id === e.target.value)?.name}`)
+                    } catch (err) {
+                      setError(err instanceof Error ? err.message : 'Couldn’t change the department.')
+                    }
+                  }}
+                  className="mt-1 max-w-full cursor-pointer truncate rounded-md bg-control px-1.5 py-0.5 text-[12px] text-ink-2 outline-none hover:bg-control-hover"
+                >
+                  {!m.departmentId && <option value="">No department</option>}
+                  {departments.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.name}
+                    </option>
+                  ))}
+                </select>
+              )}
             </div>
             {m.id === me.id ? (
               <span className="text-[13px] text-ink-2">Admin</span>
@@ -444,6 +621,22 @@ function TeamSection() {
         <Group>
           <InputRow label="Name" value={name} onChange={setName} maxLength={40} placeholder="Teammate’s name" />
           <InputRow label="Email" type="email" value={email} onChange={setEmail} autoComplete="off" placeholder="name@company.com" />
+          {departments.length > 1 && (
+            <label className="flex min-h-11 items-center gap-4 px-4">
+              <span className="w-32 shrink-0 text-[15px] text-ink-2">Department</span>
+              <select
+                value={newDept}
+                onChange={(e) => setNewDept(e.target.value)}
+                className="min-w-0 flex-1 cursor-pointer bg-transparent py-2.5 text-right text-[15px] text-ink outline-none"
+              >
+                {departments.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
         </Group>
         {error && <p className="mt-2 px-1 text-[13px] text-[var(--p-high)]">{error}</p>}
         <button
