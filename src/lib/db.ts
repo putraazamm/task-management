@@ -177,12 +177,24 @@ export async function fetchTasks(): Promise<TaskRow[]> {
   return data as TaskRow[]
 }
 
-export async function writeChanges(upserts: TaskRow[], deletes: string[]) {
-  // Upserts first so subtasks are detached before a parent is deleted.
-  if (upserts.length) {
-    const { error } = await supabase.from('tasks').upsert(upserts)
+/**
+ * Save changes as plain INSERTs (new tasks) and UPDATEs (existing tasks).
+ * Not an upsert: Postgres checks an upsert against the *insert* rules too, and
+ * teammates may move a task an admin gave them but may not create one like it.
+ */
+export async function writeChanges(inserts: TaskRow[], updates: TaskRow[], deletes: string[]) {
+  if (inserts.length) {
+    const { error } = await supabase.from('tasks').insert(inserts)
     if (error) throw error
   }
+  // Updates before deletes, so subtasks are detached before a parent is deleted.
+  await Promise.all(
+    updates.map(async ({ id, ...changes }) => {
+      const { data, error } = await supabase.from('tasks').update(changes).eq('id', id).select('id')
+      if (error) throw error
+      if (!data?.length) throw new Error('Not allowed to change this task')
+    }),
+  )
   if (deletes.length) {
     const { error } = await supabase.from('tasks').delete().in('id', deletes)
     if (error) throw error
