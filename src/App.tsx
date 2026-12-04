@@ -20,7 +20,8 @@ import { TaskDetail } from './components/TaskDetail'
 import { Toaster, toast } from './components/Toaster'
 import { SettingsPanel } from './components/Settings'
 import { Login, Splash } from './components/Login'
-import { WelcomeIntro, consumeIntroFlag } from './components/WelcomeIntro'
+import { WelcomeIntro, consumeIntroFlag, type Greeting } from './components/WelcomeIntro'
+import { supabase } from './lib/supabase'
 import { Cheer, ConfirmDone, fireConfetti, randomCheer } from './components/Celebrate'
 import type { Board as BoardData } from './types'
 import type { Session } from '@supabase/supabase-js'
@@ -48,23 +49,29 @@ export default function App() {
   const [intro, setIntro] = useState(consumeIntroFlag)
   const [boardReady, setBoardReady] = useState(false)
   const onIntroDone = useCallback(() => setIntro(false), [])
+  const [greeting, setGreeting] = useState<Greeting | null>(null)
   const onBoardReady = useCallback(() => setBoardReady(true), [])
   const onSigningIn = useCallback((on: boolean) => {
     setBoardReady(false)
+    setGreeting(null)
     setIntro(on)
   }, [])
+  // The "Welcome to Taskie" greeting plays once; after that it's "Welcome back".
+  useEffect(() => {
+    if (intro && greeting?.firstTime) void supabase.auth.updateUser({ data: { welcomed: true } })
+  }, [intro, greeting])
 
   return (
     <MotionConfig reducedMotion="user">
       {loading ? (
         <Splash />
       ) : session ? (
-        <SignedIn key={session.user.id} session={session} theme={theme} onTheme={setTheme} onReady={onBoardReady} />
+        <SignedIn key={session.user.id} session={session} theme={theme} onTheme={setTheme} onReady={onBoardReady} onGreeting={setGreeting} />
       ) : (
         <Login onSigningIn={onSigningIn} />
       )}
       <AnimatePresence>
-        {intro && session && <WelcomeIntro key="intro" ready={boardReady} onDone={onIntroDone} />}
+        {intro && session && <WelcomeIntro key="intro" greeting={greeting} ready={boardReady} onDone={onIntroDone} />}
       </AnimatePresence>
       <Toaster />
     </MotionConfig>
@@ -76,13 +83,21 @@ function SignedIn({
   theme,
   onTheme,
   onReady,
+  onGreeting,
 }: {
   session: Session
   theme: ThemePref
   onTheme: (t: ThemePref) => void
   onReady: () => void
+  onGreeting: (g: Greeting) => void
 }) {
   const account = useAccountState(session)
+  const name = account.ready ? account.me.name : null
+  const welcomed = session.user.user_metadata?.welcomed === true
+  useEffect(() => {
+    if (name !== null) onGreeting({ name, firstTime: !welcomed })
+    // `welcomed` flips during the intro; keep the first answer
+  }, [name, onGreeting])
   const blocked = account.noAccess || account.loadError
   useEffect(() => {
     if (blocked) onReady()
@@ -148,9 +163,14 @@ function BoardApp({
     setDirection(dir)
     setAnchor((a) => shiftAnchor(viewMode, a, dir))
   }
-  const goToday = () => {
+  const goToday = (mode: ViewMode) => {
     setDirection(range.start.getTime() > Date.now() ? -1 : 1)
+    setViewMode(mode)
     setAnchor(new Date())
+  }
+  const pickDate = (d: Date) => {
+    setDirection(d < range.start ? -1 : 1)
+    setAnchor(d)
   }
   /** If a task is due after the period on screen, jump there so it doesn't vanish. */
   const reveal = (dueAt?: string) => {
@@ -238,7 +258,6 @@ function BoardApp({
     } else {
       toast('That task no longer exists')
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- run once, after tasks load
   }, [loaded])
   // Forget the linked file once the window is closed (not on the initial render).
   const prevModal = useRef<Modal>(null)
@@ -329,6 +348,8 @@ function BoardApp({
             direction={direction}
             onShift={shift}
             onToday={goToday}
+            onPick={pickDate}
+            range={range}
             isCurrent={isCurrent}
             sortMode={sortMode}
             onSort={sortBoard}

@@ -3,6 +3,8 @@ import { AnimatePresence, motion } from 'motion/react'
 import clsx from 'clsx'
 import type { Department, Member, ViewMode } from '../types'
 import { Avatar } from './Avatar'
+import { Calendar } from './Calendar'
+import type { Range } from '../lib/range'
 
 export type SortMode = 'priority' | 'due'
 const SORT_LABEL: Record<SortMode, string> = { priority: 'Priority', due: 'Due date' }
@@ -44,7 +46,11 @@ interface Props {
   /** -1 / 1: direction of the last step, for the slide animation */
   direction: number
   onShift: (dir: number) => void
-  onToday: () => void
+  /** Jump to the current day / week / month */
+  onToday: (mode: ViewMode) => void
+  /** Show the period containing this date (from the calendar) */
+  onPick: (date: Date) => void
+  range: Range
   isCurrent: boolean
   sortMode: SortMode | null
   onSort: (mode: SortMode) => void
@@ -74,6 +80,8 @@ export function Header({
   direction,
   onShift,
   onToday,
+  onPick,
+  range,
   isCurrent,
   sortMode,
   onSort,
@@ -103,7 +111,7 @@ export function Header({
         </motion.button>
         <div className="min-w-0">
           <p className="truncate text-[19px] leading-tight font-medium tracking-[-0.01em] md:text-[20px]">
-            Welcome back, {me.name}!
+            {me.name}’s board
           </p>
           {/* Phones: company and department on separate lines so neither is cut off */}
           <div className="mt-0.5 text-[11px] leading-snug font-medium tracking-[0.06em] text-ink-2 uppercase sm:flex sm:items-center">
@@ -128,46 +136,11 @@ export function Header({
           <button type="button" aria-label={`Previous ${mode}`} onClick={() => onShift(-1)} className={clsx(pill, 'grid size-8 shrink-0 place-items-center text-ink-2')}>
             <Chevron dir="left" />
           </button>
-          <button
-            type="button"
-            onClick={onToday}
-            title={isCurrent ? undefined : 'Back to today'}
-            aria-label={`${label}${isCurrent ? '' : '. Go back to today'}`}
-            className={clsx(pill, 'relative h-8 flex-1 overflow-hidden px-4 text-[13px] tabular-nums md:w-[190px] md:flex-none')}
-          >
-            <AnimatePresence initial={false} custom={direction} mode="popLayout">
-              <motion.span
-                key={label}
-                custom={direction}
-                variants={{
-                  enter: (d: number) => ({ opacity: 0, x: d * 24 }),
-                  center: { opacity: 1, x: 0 },
-                  exit: (d: number) => ({ opacity: 0, x: d * -24 }),
-                }}
-                initial="enter"
-                animate="center"
-                exit="exit"
-                transition={{ type: 'spring', stiffness: 420, damping: 36 }}
-                className="absolute inset-0 grid place-items-center whitespace-nowrap"
-              >
-                {label}
-              </motion.span>
-            </AnimatePresence>
-            {/* Dot hints that tapping returns to today */}
-            <AnimatePresence>
-              {!isCurrent && (
-                <motion.span
-                  initial={{ opacity: 0, scale: 0 }}
-                  animate={{ opacity: 1, scale: 1 }}
-                  exit={{ opacity: 0, scale: 0 }}
-                  className="absolute top-1.5 right-2.5 size-1.5 rounded-full bg-accent"
-                />
-              )}
-            </AnimatePresence>
-          </button>
+          <DateButton mode={mode} label={label} direction={direction} range={range} onPick={onPick} />
           <button type="button" aria-label={`Next ${mode}`} onClick={() => onShift(1)} className={clsx(pill, 'grid size-8 shrink-0 place-items-center text-ink-2')}>
             <Chevron dir="right" />
           </button>
+          <TodayMenu mode={mode} isCurrent={isCurrent} onToday={onToday} />
         </div>
 
         <ModeSwitch mode={mode} onMode={onMode} />
@@ -176,6 +149,172 @@ export function Header({
         </div>
       </motion.div>
     </header>
+  )
+}
+
+/** Close a popover on outside tap or Esc */
+function useDismiss(open: boolean, setOpen: (o: boolean) => void, ref: React.RefObject<HTMLElement | null>) {
+  useEffect(() => {
+    if (!open) return
+    const close = (e: PointerEvent) => !ref.current?.contains(e.target as Node) && setOpen(false)
+    const esc = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false)
+    document.addEventListener('pointerdown', close)
+    document.addEventListener('keydown', esc)
+    return () => {
+      document.removeEventListener('pointerdown', close)
+      document.removeEventListener('keydown', esc)
+    }
+  }, [open, setOpen, ref])
+}
+
+const popover = 'absolute top-full z-40 mt-2 rounded-2xl bg-[var(--sheet)] p-2 shadow-[var(--shadow-lift)] backdrop-blur-xl'
+const pop = {
+  initial: { opacity: 0, scale: 0.95, y: -4 },
+  animate: { opacity: 1, scale: 1, y: 0 },
+  exit: { opacity: 0, scale: 0.97, y: -2, transition: { duration: 0.12 } },
+  transition: { type: 'spring' as const, stiffness: 500, damping: 32 },
+}
+
+const CalendarIcon = () => (
+  <svg viewBox="0 0 16 16" className="size-3.5 shrink-0" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" aria-hidden>
+    <rect x="2.25" y="3" width="11.5" height="10.75" rx="2.25" />
+    <path d="M2.25 6.5h11.5M5.25 1.75v2.5M10.75 1.75v2.5" />
+  </svg>
+)
+
+/** The period label; tap it to pick a day, week or month from a calendar. */
+function DateButton({
+  mode,
+  label,
+  direction,
+  range,
+  onPick,
+}: {
+  mode: ViewMode
+  label: string
+  direction: number
+  range: Range
+  onPick: (d: Date) => void
+}) {
+  const [open, setOpen] = useState(false)
+  const ref = useRef<HTMLDivElement>(null)
+  useDismiss(open, setOpen, ref)
+
+  return (
+    <div ref={ref} className="relative flex flex-1 md:flex-none">
+      <button
+        type="button"
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        aria-label={`${label}. Choose a ${mode} from the calendar`}
+        onClick={() => setOpen((o) => !o)}
+        className={clsx(pill, 'relative h-8 w-full overflow-hidden px-4 text-[13px] tabular-nums md:w-[210px]', open && 'bg-control-hover')}
+      >
+        <AnimatePresence initial={false} custom={direction} mode="popLayout">
+          <motion.span
+            key={label}
+            custom={direction}
+            variants={{
+              enter: (d: number) => ({ opacity: 0, x: d * 24 }),
+              center: { opacity: 1, x: 0 },
+              exit: (d: number) => ({ opacity: 0, x: d * -24 }),
+            }}
+            initial="enter"
+            animate="center"
+            exit="exit"
+            transition={{ type: 'spring', stiffness: 420, damping: 36 }}
+            className="absolute inset-0 flex items-center justify-center gap-2 whitespace-nowrap"
+          >
+            <span className="text-ink-2">
+              <CalendarIcon />
+            </span>
+            {label}
+          </motion.span>
+        </AnimatePresence>
+      </button>
+      <AnimatePresence>
+        {open && (
+          <motion.div
+            role="dialog"
+            aria-label={`Choose a ${mode}`}
+            {...pop}
+            style={{ transformOrigin: 'top center' }}
+            className={clsx(popover, 'left-1/2 -translate-x-1/2')}
+          >
+            <Calendar
+              mode={mode}
+              range={range}
+              onPick={(d) => {
+                onPick(d)
+                setOpen(false)
+              }}
+            />
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  )
+}
+
+const TODAY_CHOICES: { mode: ViewMode; label: string; hint: string }[] = [
+  { mode: 'day', label: 'Today', hint: 'Just today’s tasks' },
+  { mode: 'week', label: 'This week', hint: 'Monday to Sunday' },
+  { mode: 'month', label: 'This month', hint: 'The whole month' },
+]
+
+/** "Today" — jump back to now, as today only, this week or this month. */
+function TodayMenu({ mode, isCurrent, onToday }: { mode: ViewMode; isCurrent: boolean; onToday: (m: ViewMode) => void }) {
+  const [open, setOpen] = useState(false)
+  const ref = useRef<HTMLDivElement>(null)
+  useDismiss(open, setOpen, ref)
+
+  return (
+    <div ref={ref} className="relative flex shrink-0">
+      <button
+        type="button"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => setOpen((o) => !o)}
+        className={clsx(pill, 'relative h-8 px-3.5 text-[13px] font-medium', isCurrent ? 'text-ink' : 'text-accent', open && 'bg-control-hover')}
+      >
+        Today
+        {/* Dot: you're looking at another period */}
+        <AnimatePresence>
+          {!isCurrent && (
+            <motion.span
+              initial={{ opacity: 0, scale: 0 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0 }}
+              className="absolute top-1 right-1.5 size-1.5 rounded-full bg-accent"
+            />
+          )}
+        </AnimatePresence>
+      </button>
+      <AnimatePresence>
+        {open && (
+          <motion.div role="menu" {...pop} style={{ transformOrigin: 'top right' }} className={clsx(popover, 'right-0 w-52 p-1')}>
+            {TODAY_CHOICES.map((c) => (
+              <button
+                key={c.mode}
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  onToday(c.mode)
+                  setOpen(false)
+                }}
+                className="flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left hover:bg-control-hover"
+              >
+                <span>
+                  <span className="block text-[14px] text-ink">{c.label}</span>
+                  <span className="block text-[12px] text-ink-3">{c.hint}</span>
+                </span>
+                {isCurrent && mode === c.mode && <span className="text-accent">✓</span>}
+              </button>
+            ))}
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
   )
 }
 
