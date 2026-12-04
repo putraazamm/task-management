@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import clsx from 'clsx'
-import type { Member, Org, ViewMode } from '../types'
+import type { Department, Member, ViewMode } from '../types'
 import { Avatar } from './Avatar'
 
 export type SortMode = 'priority' | 'due'
@@ -32,7 +32,11 @@ const pill =
 
 interface Props {
   me: Member
-  org: Org
+  companyName: string
+  departments: Department[]
+  department: string
+  /** Admins switch departments; teammates stay on their own */
+  onDepartment?: (id: string) => void
   onOpenSettings: () => void
   mode: ViewMode
   onMode: (m: ViewMode) => void
@@ -59,7 +63,10 @@ export interface ViewOption {
 
 export function Header({
   me,
-  org,
+  companyName,
+  departments,
+  department,
+  onDepartment,
   onOpenSettings,
   mode,
   onMode,
@@ -99,11 +106,11 @@ export function Header({
             Welcome back, {me.name}!
           </p>
           {/* Phones: company and department on separate lines so neither is cut off */}
-          <p className="mt-0.5 text-[11px] leading-snug font-medium tracking-[0.06em] text-ink-2 uppercase sm:truncate">
-            <span className="block sm:inline">{org.company}</span>
+          <div className="mt-0.5 text-[11px] leading-snug font-medium tracking-[0.06em] text-ink-2 uppercase sm:flex sm:items-center">
+            <span className="block truncate sm:inline">{companyName}</span>
             <span className="mx-1.5 hidden text-ink-3 sm:inline">·</span>
-            <span className="block sm:inline">{org.department}</span>
-          </p>
+            <DepartmentPicker departments={departments} value={department} onChange={onDepartment} />
+          </div>
         </div>
       </motion.div>
 
@@ -373,6 +380,94 @@ function PersonSwitch({ views, view, onView }: { views: ViewOption[]; view: stri
                   <ViewIcon option={v} />
                   <span className="min-w-0 flex-1 truncate">{v.label}</span>
                   {v.id === view && <span className="text-accent">✓</span>}
+                </button>
+              </li>
+            ))}
+          </motion.ul>
+        )}
+      </AnimatePresence>
+    </div>
+  )
+}
+
+/** Department name under the welcome text; a dropdown for admins with several departments. */
+function DepartmentPicker({
+  departments,
+  value,
+  onChange,
+}: {
+  departments: Department[]
+  value: string
+  onChange?: (id: string) => void
+}) {
+  const [open, setOpen] = useState(false)
+  const ref = useRef<HTMLDivElement>(null)
+  const name = departments.find((d) => d.id === value)?.name ?? ''
+
+  useEffect(() => {
+    if (!open) return
+    const close = (e: PointerEvent) => !ref.current?.contains(e.target as Node) && setOpen(false)
+    const esc = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false)
+    document.addEventListener('pointerdown', close)
+    document.addEventListener('keydown', esc)
+    return () => {
+      document.removeEventListener('pointerdown', close)
+      document.removeEventListener('keydown', esc)
+    }
+  }, [open])
+
+  if (!onChange || departments.length < 2) return <span className="block truncate sm:inline">{name}</span>
+
+  return (
+    <div ref={ref} className="relative inline-block">
+      <button
+        type="button"
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        aria-label={`Department: ${name}. Change department`}
+        onClick={() => setOpen((o) => !o)}
+        className="-mx-1.5 flex items-center gap-1 rounded-md px-1.5 py-0.5 tracking-[0.06em] uppercase transition-colors hover:bg-control-hover hover:text-ink"
+      >
+        <AnimatePresence mode="wait" initial={false}>
+          <motion.span
+            key={value}
+            initial={{ opacity: 0, y: 4 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -4 }}
+            transition={{ duration: 0.15 }}
+            className="truncate"
+          >
+            {name}
+          </motion.span>
+        </AnimatePresence>
+        <Chevron dir="down" />
+      </button>
+      <AnimatePresence>
+        {open && (
+          <motion.ul
+            role="listbox"
+            aria-label="Departments"
+            initial={{ opacity: 0, scale: 0.95, y: -4 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.97, y: -2, transition: { duration: 0.12 } }}
+            transition={{ type: 'spring', stiffness: 500, damping: 32 }}
+            style={{ transformOrigin: 'top left' }}
+            className="scroll-thin absolute top-full left-0 z-40 mt-1.5 max-h-[60vh] w-64 overflow-y-auto rounded-2xl bg-[var(--sheet)] p-1 text-[14px] font-normal tracking-normal normal-case shadow-[var(--shadow-lift)] backdrop-blur-xl"
+          >
+            {departments.map((d) => (
+              <li key={d.id}>
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected={d.id === value}
+                  onClick={() => {
+                    onChange(d.id)
+                    setOpen(false)
+                  }}
+                  className="flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-ink hover:bg-control-hover"
+                >
+                  <span className="truncate">{d.name}</span>
+                  {d.id === value && <span className="text-accent">✓</span>}
                 </button>
               </li>
             ))}

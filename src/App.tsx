@@ -12,7 +12,8 @@ import { BoardContext } from './lib/boardContext'
 import { useMediaQuery } from './lib/useMediaQuery'
 import { Board } from './components/Board'
 import { Header, type SortMode, type ViewOption } from './components/Header'
-import { filterByPerson, type BoardView } from './lib/people'
+import { filterByDepartment, filterByPerson, type BoardView } from './lib/people'
+import { OwnerDashboard } from './components/OwnerDashboard'
 import { Sheet, SheetView } from './components/Sheet'
 import { TaskForm, type TaskDraft } from './components/TaskForm'
 import { TaskDetail } from './components/TaskDetail'
@@ -20,6 +21,8 @@ import { Toaster, toast } from './components/Toaster'
 import { SettingsPanel } from './components/Settings'
 import { Login, Splash } from './components/Login'
 import { WelcomeIntro, consumeIntroFlag } from './components/WelcomeIntro'
+import { Cheer, ConfirmDone, fireConfetti, randomCheer } from './components/Celebrate'
+import type { Board as BoardData } from './types'
 import type { Session } from '@supabase/supabase-js'
 
 const PRIORITY_RANK: Record<Priority, number> = { high: 0, medium: 1, low: 2 }
@@ -80,17 +83,19 @@ function SignedIn({
   onReady: () => void
 }) {
   const account = useAccountState(session)
-  const blocked = account.missingProfile || account.loadError
+  const blocked = account.noAccess || account.loadError
   useEffect(() => {
     if (blocked) onReady()
   }, [blocked, onReady])
 
-  if (account.missingProfile || account.loadError) {
+  if (account.noAccess || account.loadError) {
     return (
       <div className="grid min-h-dvh place-items-center px-6 text-center">
         <div>
           <p className="text-[17px]">
-            {account.loadError ? 'Couldn’t load your team. Check your connection.' : 'You no longer have access to this board. Ask an admin if this is a mistake.'}
+            {account.loadError
+              ? 'Couldn’t load your team. Check your connection.'
+              : 'You don’t have access to Taskie right now. Your account may have been removed, or your company’s access is paused. Ask your admin if this is a mistake.'}
           </p>
           <button type="button" onClick={() => (account.loadError ? location.reload() : account.signOut())} className="mt-4 text-accent hover:underline">
             {account.loadError ? 'Try again' : 'Sign out'}
@@ -120,7 +125,10 @@ function BoardApp({
   onReady: () => void
 }) {
   const [draggingId, setDraggingId] = useState<string | null>(null)
-  const { board, setBoard, loaded } = useBoard(draggingId !== null)
+  /** Card dropped into Done, waiting for "Are you sure?" — saving stays paused meanwhile. */
+  const [pendingDone, setPendingDone] = useState<{ taskId: string; before: BoardData } | null>(null)
+  const [cheer, setCheer] = useState<{ id: number; text: string; title: string } | null>(null)
+  const { board, setBoard, loaded } = useBoard(draggingId !== null || pendingDone !== null)
   useEffect(() => {
     if (loaded) onReady()
   }, [loaded, onReady])
@@ -154,14 +162,29 @@ function BoardApp({
 
   // ----- Whose board -----
   // Admins start on everyone's tasks; teammates on their own (read-only for others').
+  // ----- Department board -----
+  // Teammates see their own department; admins can switch between all of them.
+  const [department, setDepartment] = useState(() => account.me.departmentId ?? account.departments[0]?.id ?? '')
+  useEffect(() => {
+    // Department deleted/renamed away, or a teammate moved to another one → follow it.
+    const valid = account.departments.some((d) => d.id === department)
+    const home = account.me.departmentId ?? account.departments[0]?.id ?? ''
+    if (!account.isAdmin && department !== home) setDepartment(home)
+    else if (!valid) setDepartment(home)
+  }, [account.departments, account.me.departmentId, account.isAdmin, department])
+
   const [view, setView] = useState<BoardView>(() => (account.isAdmin ? 'all' : 'me'))
+  const [ownerOpen, setOwnerOpen] = useState(false)
   const views = useMemo<ViewOption[]>(
     () => [
       { id: 'all', label: 'Everyone' },
       { id: 'me', label: 'My tasks', member: account.me },
-      ...account.members.filter((m) => m.id !== account.me.id).map((m) => ({ id: m.id, label: m.name, member: m })),
+      // People in this department, plus admins (who can be given tasks anywhere).
+      ...account.members
+        .filter((m) => m.id !== account.me.id && (m.departmentId === department || m.role === 'admin'))
+        .map((m) => ({ id: m.id, label: m.name, member: m })),
     ],
-    [account.members, account.me],
+    [account.members, account.me, department],
   )
   // A teammate who was removed while you were viewing their board → back to yours.
   useEffect(() => {
@@ -169,8 +192,13 @@ function BoardApp({
   }, [views, view])
 
   const visible = useMemo(
-    () => filterBoard(filterByPerson(board, view, account.me.id), range, draggingId ?? undefined),
-    [board, view, account.me.id, range, draggingId],
+    () =>
+      filterBoard(
+        filterByPerson(filterByDepartment(board, department), view, account.me.id),
+        range,
+        draggingId ?? pendingDone?.taskId,
+      ),
+    [board, department, view, account.me.id, range, draggingId, pendingDone],
   )
   const subtasks = useMemo(() => subtaskStats(board), [board])
 
@@ -265,6 +293,21 @@ function BoardApp({
     onClose: closeModal,
   }
 
+  const pendingTitle = pendingDone ? (locate(board, pendingDone.taskId)?.task.title ?? null) : null
+  const confirmDone = useCallback(() => {
+    if (!pendingDone) return
+    const title = locate(board, pendingDone.taskId)?.task.title ?? 'Task'
+    setPendingDone(null) // resumes saving
+    fireConfetti()
+    setCheer({ id: Date.now(), text: randomCheer(), title })
+  }, [pendingDone, board])
+  const cancelDone = useCallback(() => {
+    if (!pendingDone) return
+    setBoard(pendingDone.before) // back exactly where it was; nothing was saved
+    setPendingDone(null)
+  }, [pendingDone, setBoard])
+  const clearCheer = useCallback(() => setCheer(null), [])
+
   if (!loaded) return <Splash />
 
   return (
@@ -272,7 +315,10 @@ function BoardApp({
         <div className="flex h-dvh flex-col overflow-hidden">
           <Header
             me={account.me}
-            org={account.org}
+            companyName={account.company.name}
+            departments={account.departments}
+            department={department}
+            onDepartment={account.isAdmin ? setDepartment : undefined}
             onOpenSettings={() => setModal({ kind: 'settings' })}
             mode={viewMode}
             onMode={(m) => {
@@ -295,6 +341,7 @@ function BoardApp({
             visible={visible}
             setBoard={setBoard}
             onDraggingChange={setDraggingId}
+            onMovedToDone={(taskId, before) => setPendingDone({ taskId, before })}
             scrollToColumnRef={scrollToColumnRef}
           />
         </div>
@@ -322,13 +369,24 @@ function BoardApp({
               mode="create"
               initialColumn="backlog"
               defaultAssigneeId={account.isAdmin && view !== 'all' && view !== 'me' ? view : account.me.id}
+              departmentId={department}
               parentOptions={parentOptions()}
               taskId={modal.id}
               onSubmit={(draft, column) => createTask(modal.id, draft, column)}
               onCancel={closeModal}
             />
           )}
-          {modal?.kind === 'settings' && <SettingsPanel onClose={closeModal} theme={theme} onTheme={setTheme} />}
+          {modal?.kind === 'settings' && (
+            <SettingsPanel
+              onClose={closeModal}
+              theme={theme}
+              onTheme={setTheme}
+              onOpenOwner={account.isOwner ? () => {
+                setModal(null)
+                setOwnerOpen(true)
+              } : undefined}
+            />
+          )}
           {taskModal && current && (
             <SheetView viewKey={`${taskModal.kind}:${taskModal.id}`}>
               {taskModal.kind === 'view' ? (
@@ -358,6 +416,11 @@ function BoardApp({
             </SheetView>
           )}
         </Sheet>
+        <AnimatePresence>
+          {ownerOpen && <OwnerDashboard key="owner" onClose={() => setOwnerOpen(false)} />}
+        </AnimatePresence>
+        <ConfirmDone title={pendingDone ? (pendingTitle ?? 'this task') : null} onConfirm={confirmDone} onCancel={cancelDone} />
+        <Cheer cheer={cheer} onDone={clearCheer} />
       </BoardContext.Provider>
   )
 }

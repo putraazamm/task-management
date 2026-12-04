@@ -9,6 +9,7 @@ export interface TaskRow {
   description: string | null
   status: ColumnId
   position: number
+  department_id: string
   assignee_id: string | null
   assigner_id: string | null
   due_at: string | null
@@ -27,6 +28,7 @@ export function toRow(task: Task, status: ColumnId): TaskRow {
     description: task.description ?? null,
     status,
     position: task.position ?? 0,
+    department_id: task.departmentId,
     assignee_id: task.assigneeId || null,
     assigner_id: task.assignerId || null,
     due_at: task.dueAt ?? null,
@@ -56,6 +58,7 @@ export function fromRow(r: TaskRow): { task: Task; status: ColumnId; position: n
       createdAt: r.created_at,
       completedAt: r.completed_at ?? undefined,
       position: r.position,
+      departmentId: r.department_id,
     },
   }
 }
@@ -72,6 +75,7 @@ export function rowKey(r: TaskRow) {
     r.description,
     r.status,
     r.position,
+    r.department_id,
     r.assignee_id,
     r.assigner_id,
     time(r.due_at),

@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
 import type { Session } from '@supabase/supabase-js'
 import { FunctionsHttpError } from '@supabase/supabase-js'
-import type { Member, Org, Role } from '../types'
+import type { Company, Department, Member, Role } from '../types'
 import { supabase } from './supabase'
 
 // ---------- session ----------
@@ -22,11 +22,11 @@ export function useSession() {
   return { session, loading }
 }
 
-// ---------- account (profiles + org settings) ----------
+// ---------- account (company, departments, people) ----------
 
-const PROFILE_COLUMNS = 'id, name, email, role, avatar'
+const PROFILE_COLUMNS = 'id, name, email, role, avatar, department_id'
 
-async function functionError(error: unknown, fallback: string) {
+export async function functionError(error: unknown, fallback: string) {
   if (error instanceof FunctionsHttpError) {
     try {
       const body = await error.context.json()
@@ -38,36 +38,59 @@ async function functionError(error: unknown, fallback: string) {
   return fallback
 }
 
+type ProfileRow = {
+  id: string
+  name: string
+  email: string | null
+  role: Role
+  avatar: string | null
+  department_id: string | null
+}
+
 export function useAccountState(session: Session) {
   const [members, setMembers] = useState<Member[] | null>(null)
-  const [org, setOrg] = useState<Org | null>(null)
+  const [company, setCompany] = useState<Company | null>(null)
+  const [departments, setDepartments] = useState<Department[]>([])
+  const [isOwner, setIsOwner] = useState(false)
+  /** Signed in, but the company is suspended (or the account isn't in one) */
+  const [noCompany, setNoCompany] = useState(false)
   const [loadError, setLoadError] = useState(false)
   const userId = session.user.id
 
   const load = useCallback(async () => {
-    const [p, o] = await Promise.all([
+    const [p, c, d, o] = await Promise.all([
       supabase.from('profiles').select(PROFILE_COLUMNS).order('name'),
-      supabase.from('org_settings').select('company, department').single(),
+      supabase.from('companies').select('id, name').maybeSingle(),
+      supabase.from('departments').select('id, name').order('created_at'),
+      supabase.from('platform_owners').select('user_id').eq('user_id', userId).maybeSingle(),
     ])
-    // Removed from the team: the profile list no longer includes us (and org settings are hidden).
-    if (!p.error && !p.data.some((m) => m.id === userId)) {
-      setLoadError(false)
-      setMembers(p.data as Member[])
-      return
-    }
-    if (p.error || o.error) return setLoadError(true)
+    if (p.error || c.error || d.error) return setLoadError(true)
     setLoadError(false)
-    setMembers(p.data.map((m) => ({ ...m, avatar: m.avatar ?? undefined, email: m.email ?? undefined })) as Member[])
-    setOrg(o.data)
+    setIsOwner(!!o.data)
+    setMembers(
+      (p.data as ProfileRow[]).map((m) => ({
+        id: m.id,
+        name: m.name,
+        role: m.role,
+        email: m.email ?? undefined,
+        avatar: m.avatar ?? undefined,
+        departmentId: m.department_id ?? undefined,
+      })),
+    )
+    // Removed from the team, or the company is suspended: no company is visible any more.
+    setNoCompany(!c.data)
+    setCompany(c.data)
+    setDepartments(d.data)
   }, [userId])
 
   useEffect(() => {
     load()
-    // Names, photos, roles and the company label update live for everyone.
+    // Names, photos, roles, departments and the company name update live for everyone.
     const channel = supabase
       .channel('account')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'profiles' }, load)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'org_settings' }, load)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'companies' }, load)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'departments' }, load)
       .subscribe()
     return () => {
       supabase.removeChannel(channel)
@@ -81,19 +104,26 @@ export function useAccountState(session: Session) {
 
   return useMemo(() => {
     const byId = (id: string) => members?.find((m) => m.id === id)
+    const mutate = async (op: PromiseLike<{ error: unknown }>, message: string) => {
+      const { error } = await op
+      if (error) throw new Error(message)
+      await load()
+    }
     return {
-      ready: !!me && !!org,
+      ready: !!me && !!company,
       loadError,
-      /** Signed in, but no profile row (shouldn't happen; trigger creates it) */
-      missingProfile: !!members && !me,
+      /** Removed from the team, or the company was suspended */
+      noAccess: !!members && (!me || noCompany),
       me: me as Member,
       isAdmin,
+      isOwner,
       hasPassword,
       email: session.user.email ?? '',
       members: members ?? [],
-      org: org as Org,
+      company: company as Company,
+      departments,
       member: byId,
-      /** Name for a member id; `emptyLabel` when the id is blank (e.g. their account was removed). */
+      departmentName: (id?: string) => departments.find((d) => d.id === id)?.name ?? 'No department',
       /** Mirrors the database rules: admins edit anything; teammates edit tasks they created. */
       canEditTask: (t: { assignerId: string }) => isAdmin || (!!me && t.assignerId === me.id),
       /** Admins move anything; teammates move tasks assigned to them. */
@@ -101,37 +131,40 @@ export function useAccountState(session: Session) {
       /** Admins delete anything; teammates delete tasks they created for themselves. */
       canDeleteTask: (t: { assignerId: string; assigneeId: string }) =>
         isAdmin || (!!me && t.assignerId === me.id && t.assigneeId === me.id),
+      /** Name for a member id; `emptyLabel` when the id is blank (e.g. their account was removed). */
       memberName: (id: string, emptyLabel = 'Unassigned') => (id ? (byId(id)?.name ?? 'Former teammate') : emptyLabel),
 
       updateMe: async (patch: Partial<Pick<Member, 'name' | 'avatar'>>) => {
         const changes: { name?: string; avatar?: string | null } = {}
         if (patch.name !== undefined) changes.name = patch.name
         if ('avatar' in patch) changes.avatar = patch.avatar ?? null
-        const { error } = await supabase.from('profiles').update(changes).eq('id', userId)
-        if (error) throw new Error('Couldn’t save your profile.')
-        await load()
+        await mutate(supabase.from('profiles').update(changes).eq('id', userId), 'Couldn’t save your profile.')
       },
 
-      updateOrg: async (patch: Org) => {
-        if (!isAdmin) throw new Error('Only an admin can change the company or department.')
-        const { error } = await supabase
-          .from('org_settings')
-          .update({ ...patch, updated_at: new Date().toISOString() })
-          .eq('id', true)
-        if (error) throw new Error('Couldn’t save the company details.')
-        await load()
-      },
-
-      setRole: async (memberId: string, role: Role) => {
-        const { error } = await supabase.from('profiles').update({ role }).eq('id', memberId)
-        if (error) throw new Error('Couldn’t change the role.')
-        await load()
-      },
+      // ----- company admin -----
+      renameCompany: (name: string) =>
+        mutate(supabase.from('companies').update({ name }).eq('id', company?.id ?? ''), 'Couldn’t rename the company.'),
+      addDepartment: (name: string) =>
+        mutate(
+          supabase.from('departments').insert({ company_id: company?.id, name }),
+          'Couldn’t add the department (is the name already used?).',
+        ),
+      renameDepartment: (id: string, name: string) =>
+        mutate(supabase.from('departments').update({ name }).eq('id', id), 'Couldn’t rename the department.'),
+      deleteDepartment: (id: string) =>
+        mutate(
+          supabase.from('departments').delete().eq('id', id),
+          'Couldn’t delete the department. Move or delete its tasks first.',
+        ),
+      setMemberDepartment: (memberId: string, departmentId: string) =>
+        mutate(supabase.from('profiles').update({ department_id: departmentId }).eq('id', memberId), 'Couldn’t change the department.'),
+      setRole: (memberId: string, role: Role) =>
+        mutate(supabase.from('profiles').update({ role }).eq('id', memberId), 'Couldn’t change the role.'),
 
       /** Admin: create a teammate account; returns a one-time temporary password. */
-      createMember: async (name: string, email: string) => {
+      createMember: async (name: string, email: string, departmentId: string) => {
         const { data, error } = await supabase.functions.invoke('manage-members', {
-          body: { action: 'create', name, email },
+          body: { action: 'create', name, email, departmentId },
         })
         if (error) throw new Error(await functionError(error, 'Couldn’t add teammate.'))
         await load()
@@ -168,7 +201,7 @@ export function useAccountState(session: Session) {
 
       signOut: () => supabase.auth.signOut(),
     }
-  }, [members, org, me, isAdmin, hasPassword, loadError, session.user, userId, load])
+  }, [members, company, departments, me, isAdmin, isOwner, noCompany, hasPassword, loadError, session.user, userId, load])
 }
 
 export type Account = ReturnType<typeof useAccountState>

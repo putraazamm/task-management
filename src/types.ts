@@ -46,6 +46,8 @@ export interface Task {
   completedAt?: string
   /** Order within its column (fractional; only moved cards get a new value) */
   position?: number
+  /** The department board this task belongs to */
+  departmentId: string
 }
 
 export const emptyBoard = (): Board => ({ backlog: [], todo: [], in_progress: [], review: [], done: [] })
@@ -59,13 +61,20 @@ export interface Member {
   name: string
   email?: string
   role: Role
+  /** Home department (teammates see this department's board) */
+  departmentId?: string
   /** Small JPEG data URL (256×256) */
   avatar?: string
 }
 
-export interface Org {
-  company: string
-  department: string
+export interface Company {
+  id: string
+  name: string
+}
+
+export interface Department {
+  id: string
+  name: string
 }
 
 export type Board = Record<ColumnId, Task[]>

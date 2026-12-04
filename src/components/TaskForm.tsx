@@ -22,6 +22,8 @@ interface Props {
   knownTags: Tag[]
   /** Pre-selected assignee for new tasks (admins viewing a teammate's board) */
   defaultAssigneeId?: string
+  /** Department board a new task goes on */
+  departmentId?: string
   /** Tasks that can be chosen as a parent */
   parentOptions: Task[]
   onSubmit: (draft: TaskDraft, column: ColumnId) => void
@@ -48,6 +50,7 @@ export function TaskForm({
   initial,
   initialColumn,
   defaultAssigneeId,
+  departmentId: boardDepartmentId,
   knownTags,
   parentOptions,
   onSubmit,
@@ -56,8 +59,15 @@ export function TaskForm({
 }: Props) {
   const [title, setTitle] = useState(initial?.title ?? '')
   const [description, setDescription] = useState(initial?.description ?? '')
-  const { me, members, isAdmin } = useAccount()
+  const { me, members, isAdmin, departments } = useAccount()
   const [assigneeId, setAssigneeId] = useState(initial?.assigneeId ?? defaultAssigneeId ?? me.id)
+  const [departmentId, setDepartmentId] = useState(
+    initial?.departmentId ?? boardDepartmentId ?? me.departmentId ?? departments[0]?.id ?? '',
+  )
+  // Admins can assign to anyone in the task's department, or to another admin.
+  const assignable = isAdmin
+    ? members.filter((m) => m.departmentId === departmentId || m.role === 'admin' || m.id === assigneeId)
+    : members.filter((m) => m.id === me.id)
   const [due, setDue] = useState(toLocalInput(initial?.dueAt))
   const [priority, setPriority] = useState<Priority>(initial?.priority ?? 'medium')
   const [column, setColumn] = useState<ColumnId>(initialColumn)
@@ -161,6 +171,7 @@ export function TaskForm({
         parentId: parentId || undefined,
         attachments: files.map((f) => f.meta),
         createdAt: initial?.createdAt ?? new Date().toISOString(),
+        departmentId,
         completedAt: initial?.completedAt,
       },
       column,
@@ -214,7 +225,7 @@ export function TaskForm({
               title={isAdmin ? undefined : 'Only admins can assign tasks to others'}
               className={clsx(selectCls, !isAdmin && 'cursor-default opacity-100')}
             >
-              {(isAdmin ? members : members.filter((m) => m.id === me.id)).map((m) => (
+              {assignable.map((m) => (
                 <option key={m.id} value={m.id}>
                   {m.id === me.id ? `${m.name} (You)` : m.name}
                 </option>
@@ -260,7 +271,26 @@ export function TaskForm({
           )}
         </Field>
 
-        <Field label="Subtask of" className="md:col-span-2" chevron>
+        {isAdmin && departments.length > 1 && (
+          <Field label="Department" chevron>
+            {(id) => (
+              <select
+                id={id}
+                value={departmentId}
+                onChange={(e) => setDepartmentId(e.target.value)}
+                className={selectCls}
+              >
+                {departments.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.name}
+                  </option>
+                ))}
+              </select>
+            )}
+          </Field>
+        )}
+
+        <Field label="Subtask of" className={isAdmin && departments.length > 1 ? undefined : 'md:col-span-2'} chevron>
           {(id) => (
             <select
               id={id}
