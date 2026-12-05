@@ -8,6 +8,10 @@ export interface BoardCtx {
   subtasks: Map<string, { done: number; total: number }>
   /** May the signed-in person drag this card? */
   canMove: (task: Task) => boolean
+  /** Cards picked with the tick box or Shift/⌘/Ctrl + click */
+  selected: ReadonlySet<string>
+  toggleSelect: (id: string) => void
+  clearSelection: () => void
 }
 
 export const BoardContext = createContext<BoardCtx | null>(null)

@@ -93,6 +93,7 @@
   --color-fab-ink: var(--fab-ink);
   --color-field: var(--field);
   --color-accent: var(--accent);
+  --font-hand: "Caveat", "Bradley Hand", "Segoe Print", cursive;
   --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI",
     system-ui, sans-serif;
 }
@@ -196,4 +197,10 @@ html[data-bg='dotted'] body::after {
     transition: none;
     box-shadow: var(--shadow-lift);
   }
+}
+
+/* ---------- Tutorial ---------- */
+/* Show the card tick boxes while the tutorial points at them (normally hover-only). */
+html[data-tour-step="select"] [role="checkbox"][aria-label^="Select "] {
+  opacity: 1;
 }

@@ -74,7 +74,7 @@ export function TaskCardView({ task, carried }: { task: Task; carried?: boolean 
           Carried over
         </span>
       )}
-      <h3 className="text-[14px] leading-snug font-medium text-ink">{task.title}</h3>
+      <h3 className="pr-6 text-[14px] leading-snug font-medium text-ink">{task.title}</h3>
       <div className="mt-0.5 space-y-px text-[11.5px] leading-snug text-ink-2">
         {task.dueAt && (
           <p className={clsx(overdue && 'text-[var(--p-high)]')}>Due: {formatDue(task.dueAt)}</p>
@@ -119,8 +119,10 @@ export const SortableTaskCard = memo(function SortableTaskCard({
   index: number
   carried: boolean
 }) {
-  const { openTask, canMove } = useBoardCtx()
+  const { openTask, canMove, selected, toggleSelect } = useBoardCtx()
   const locked = !canMove(task)
+  const isSelected = selected.has(task.id)
+  const selecting = selected.size > 0
   const { setNodeRef, attributes, listeners, transform, transition, isDragging } = useSortable({
     id: task.id,
     data: { type: 'task' },
@@ -145,11 +147,18 @@ export const SortableTaskCard = memo(function SortableTaskCard({
       {...attributes}
       {...listeners}
       onKeyDown={onKeyDown}
-      onClick={() => !justDragged() && openTask(task.id)}
+      onClick={(e) => {
+        if (justDragged()) return
+        // Shift / ⌘ / Ctrl + click picks the card; while picking, a plain click does too.
+        if (!locked && (e.shiftKey || e.metaKey || e.ctrlKey || selecting)) {
+          e.preventDefault()
+          toggleSelect(task.id)
+        } else openTask(task.id)
+      }}
       // Locked cards can't be dragged but still open, so don't announce them as disabled.
       aria-disabled={false}
       aria-roledescription={locked ? 'Task' : 'Draggable task'}
-      aria-label={`${task.title}. Press Enter to open${locked ? '' : ', Space to move'}.`}
+      aria-label={`${task.title}${isSelected ? ', selected' : ''}. Press Enter to open${locked ? '' : ', Space to move'}.`}
     >
       <motion.div
         initial={{ opacity: 0, y: 10, scale: 0.97 }}
@@ -160,19 +169,74 @@ export const SortableTaskCard = memo(function SortableTaskCard({
           damping: 30,
           delay: Math.min(index, 8) * 0.035,
         }}
-        className={clsx('relative cursor-pointer', !locked && 'active:cursor-grabbing')}
+        className={clsx('group/card relative cursor-pointer', !locked && 'active:cursor-grabbing')}
       >
         <div
           className={clsx(
-            'transition-[opacity,transform] duration-200 active:scale-[0.985]',
+            'relative transition-[opacity,transform] duration-200 active:scale-[0.985]',
             isDragging && 'opacity-0',
           )}
         >
           <TaskCardView task={task} carried={carried} />
+          {/* Selected: accent outline around the card */}
+          <span
+            aria-hidden
+            className={clsx(
+              'pointer-events-none absolute inset-0 rounded-2xl shadow-[inset_0_0_0_2px_var(--accent)] transition-opacity duration-150',
+              isSelected ? 'opacity-100' : 'opacity-0',
+            )}
+          />
         </div>
+        {!locked && !isDragging && (
+          <SelectBox
+            checked={isSelected}
+            // Always visible while picking and on touch screens; on hover otherwise.
+            visible={selecting}
+            label={task.title}
+            onToggle={() => toggleSelect(task.id)}
+          />
+        )}
         {/* Soft placeholder left behind where the card will land */}
         {isDragging && <div aria-hidden className="absolute inset-0 rounded-2xl bg-card-ghost" />}
       </motion.div>
     </div>
   )
 })
+
+/** Round tick box in the card's top-right corner. Doesn't start a drag or open the card. */
+function SelectBox({ checked, visible, label, onToggle }: { checked: boolean; visible: boolean; label: string; onToggle: () => void }) {
+  const stop = (e: { stopPropagation: () => void }) => e.stopPropagation()
+  return (
+    <button
+      type="button"
+      role="checkbox"
+      aria-checked={checked}
+      aria-label={`Select ${label}`}
+      onMouseDown={stop}
+      onTouchStart={stop}
+      onPointerDown={stop}
+      onKeyDown={stop}
+      onClick={(e) => {
+        e.stopPropagation()
+        onToggle()
+      }}
+      className={clsx(
+        'absolute top-2 right-2 grid size-7 place-items-center rounded-full transition-opacity duration-150 outline-none',
+        checked || visible ? 'opacity-100' : 'opacity-0 group-hover/card:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100',
+      )}
+    >
+      <motion.span
+        animate={{ scale: checked ? [0.8, 1.12, 1] : 1 }}
+        transition={{ duration: 0.25 }}
+        className={clsx(
+          'grid size-[18px] place-items-center rounded-full transition-colors duration-150',
+          checked ? 'bg-accent text-white' : 'bg-card text-transparent shadow-[inset_0_0_0_1.5px_var(--ink-3)] hover:shadow-[inset_0_0_0_1.5px_var(--accent)]',
+        )}
+      >
+        <svg viewBox="0 0 16 16" className="size-3" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+          <path d="M3.5 8.5l3 3 6-7" />
+        </svg>
+      </motion.span>
+    </button>
+  )
+}

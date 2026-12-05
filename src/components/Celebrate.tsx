@@ -40,7 +40,14 @@ export function fireConfetti() {
 }
 
 /** Big friendly cheer that springs in, then fades away. */
-export function Cheer({ cheer, onDone }: { cheer: { id: number; text: string; title: string } | null; onDone: () => void }) {
+export interface CheerData {
+  id: number
+  text: string
+  /** e.g. “Fix login bug” is done / 3 tasks are done */
+  detail: string
+}
+
+export function Cheer({ cheer, onDone }: { cheer: CheerData | null; onDone: () => void }) {
   useEffect(() => {
     if (!cheer) return
     const t = setTimeout(onDone, 2200)
@@ -60,7 +67,7 @@ export function Cheer({ cheer, onDone }: { cheer: { id: number; text: string; ti
             className="rounded-[22px] bg-[var(--sheet)] px-7 py-4 text-center shadow-[var(--shadow-lift)] backdrop-blur-2xl"
           >
             <p className="text-[26px] leading-tight font-semibold tracking-[-0.02em] text-ink md:text-[30px]">{cheer.text}</p>
-            <p className="mt-1 max-w-[320px] truncate text-[13px] text-ink-2">“{cheer.title}” is done</p>
+            <p className="mt-1 max-w-[320px] truncate text-[13px] text-ink-2">{cheer.detail}</p>
           </motion.div>
         )}
       </AnimatePresence>
@@ -69,12 +76,13 @@ export function Cheer({ cheer, onDone }: { cheer: { id: number; text: string; ti
   )
 }
 
-/** iOS-style alert asking to confirm a card dropped into Done. */
+/** iOS-style alert asking to confirm card(s) dropped into Done. */
 export function ConfirmDone({
   title,
   onConfirm,
   onCancel,
 }: {
+  /** What's being finished, already quoted: “Fix login bug” or these 3 tasks */
   title: string | null
   onConfirm: () => void
   onCancel: () => void
@@ -126,7 +134,7 @@ export function ConfirmDone({
                 Mark as done?
               </h2>
               <p id="done-desc" className="mt-1 text-[13px] leading-snug text-ink-2">
-                Are you sure you’re done with <span className="text-ink">“{title}”</span>?
+                Are you sure you’re done with <span className="text-ink">{title}</span>?
               </p>
             </div>
             <div className="grid grid-cols-2 border-t border-[var(--line)] text-[17px]">

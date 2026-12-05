@@ -27,7 +27,7 @@ import { Column } from './Column'
 import { ColumnTabs } from './ColumnTabs'
 import { TaskCardView } from './TaskCard'
 import { useMediaQuery } from '../lib/useMediaQuery'
-import { markDragEnd } from '../lib/boardContext'
+import { markDragEnd, useBoardCtx } from '../lib/boardContext'
 import { withCompletion } from '../lib/boardOps'
 
 /** How close (px) to the screen edge the finger must be to page to the next column. */
@@ -43,8 +43,8 @@ interface Props {
   onDraggingChange: (activeId: string | null) => void
   /** Imperative handle so the app can bring a column into view (e.g. after creating a task). */
   scrollToColumnRef: React.RefObject<((id: ColumnId) => void) | null>
-  /** A card was dropped into Done from another column; `before` is the board as it was before the drag. */
-  onMovedToDone?: (taskId: string, before: BoardData) => void
+  /** Card(s) dropped into Done from another column; `before` is the board as it was before the drag. */
+  onMovedToDone?: (taskIds: string[], before: BoardData) => void
 }
 
 const dropAnimation: DropAnimation = {
@@ -64,6 +64,10 @@ const findColumn = (board: BoardData, id: UniqueIdentifier): ColumnId | undefine
 
 export function Board({ board, visible, setBoard, onDraggingChange, scrollToColumnRef, onMovedToDone }: Props) {
   const [activeTask, setActiveTask] = useState<Task | null>(null)
+  const { selected, canMove, clearSelection } = useBoardCtx()
+  /** Other selected cards riding along with the dragged one (taken off the board meanwhile). */
+  const groupRef = useRef<{ task: Task; from: ColumnId }[]>([])
+  const [groupSize, setGroupSize] = useState(0)
   const [activeColumnIndex, setActiveColumnIndex] = useState(0)
   const scrollerRef = useRef<HTMLDivElement>(null)
   const isPhone = useMediaQuery('(max-width: 767px)')
@@ -148,6 +152,25 @@ export function Board({ board, visible, setBoard, onDraggingChange, scrollToColu
     setActiveTask(col ? (board[col].find((t) => t.id === active.id) ?? null) : null)
     snapshotRef.current = board
     pageIndex.current = activeColumnIndex
+    // Dragging one of several selected cards: the others fold into it and move together.
+    const group: { task: Task; from: ColumnId }[] = []
+    if (selected.has(String(active.id)) && selected.size > 1) {
+      for (const c of COLUMNS) {
+        for (const t of board[c.id]) {
+          if (t.id !== active.id && selected.has(t.id) && canMove(t)) group.push({ task: t, from: c.id })
+        }
+      }
+    }
+    groupRef.current = group
+    setGroupSize(group.length)
+    if (group.length) {
+      const ids = new Set(group.map((g) => g.task.id))
+      setBoard((prev) => {
+        const next = { ...prev }
+        for (const c of COLUMNS) next[c.id] = prev[c.id].filter((t) => !ids.has(t.id))
+        return next
+      })
+    }
     onDraggingChange(String(active.id))
     navigator.vibrate?.(8)
   }
@@ -219,32 +242,42 @@ export function Board({ board, visible, setBoard, onDraggingChange, scrollToColu
     markDragEnd()
     setActiveTask(null)
     snapshotRef.current = null
+    groupRef.current = []
+    setGroupSize(0)
     lastOverId.current = null
     onDraggingChange(null)
   }
 
   const handleDragEnd = ({ active, over }: DragEndEvent) => {
     const col = findColumn(board, active.id)
-    if (col && over) {
-      const overCol = findColumn(board, over.id)
-      if (overCol === col) {
-        // Indices are in the full list (hidden tasks from other periods included).
-        const items = board[col]
-        const from = items.findIndex((t) => t.id === active.id)
-        const to = isColumnId(over.id)
-          ? items.length - 1
-          : items.findIndex((t) => t.id === over.id)
-        if (from !== to && to >= 0) {
-          setBoard((prev) => ({ ...prev, [col]: arrayMove(prev[col], from, to) }))
+    const group = groupRef.current
+    const reorder = col && over && findColumn(board, over.id) === col ? over.id : null
+    if (col && (reorder !== null || group.length)) {
+      setBoard((prev) => {
+        let items = prev[col]
+        if (reorder !== null) {
+          // Indices are in the full list (hidden tasks from other periods included).
+          const from = items.findIndex((t) => t.id === active.id)
+          const to = isColumnId(reorder) ? items.length - 1 : items.findIndex((t) => t.id === reorder)
+          if (from !== to && to >= 0) items = arrayMove(items, from, to)
         }
-      }
+        if (group.length) {
+          // The rest of the selection lands right below the dragged card, in their old order.
+          const at = items.findIndex((t) => t.id === active.id) + 1
+          const moved = group.map((g) => withCompletion(g.task, g.from, col))
+          items = [...items.slice(0, at), ...moved, ...items.slice(at)]
+        }
+        return { ...prev, [col]: items }
+      })
     }
     // Entered Done from another column → let the app ask "Are you sure?" before saving.
     // Called before finish() so saving stays paused without a gap.
     const before = snapshotRef.current
-    if (col === 'done' && before && findColumn(before, active.id) !== 'done') {
-      onMovedToDone?.(String(active.id), before)
+    if (col === 'done' && before) {
+      const ids = [String(active.id), ...group.map((g) => g.task.id)].filter((id) => findColumn(before, id) !== 'done')
+      if (ids.length) onMovedToDone?.(ids, before)
     }
+    if (group.length) clearSelection()
     finish()
   }
 
@@ -328,8 +361,22 @@ export function Board({ board, visible, setBoard, onDraggingChange, scrollToColu
       {createPortal(
         <DragOverlay dropAnimation={dropAnimation} zIndex={60}>
           {activeTask && (
-            <div className="lift cursor-grabbing rounded-2xl">
-              <TaskCardView task={activeTask} />
+            <div className="lift relative cursor-grabbing rounded-2xl">
+              {/* Several cards: a little stack behind, with a count */}
+              {groupSize > 0 && (
+                <>
+                  {groupSize > 1 && <div aria-hidden className="absolute inset-0 translate-x-2 translate-y-2 rotate-[2deg] rounded-2xl bg-card opacity-60 shadow-[var(--shadow-card)]" />}
+                  <div aria-hidden className="absolute inset-0 translate-x-1 translate-y-1 rotate-1 rounded-2xl bg-card opacity-85 shadow-[var(--shadow-card)]" />
+                </>
+              )}
+              <div className="relative">
+                <TaskCardView task={activeTask} />
+              </div>
+              {groupSize > 0 && (
+                <span className="absolute -top-2.5 -right-2.5 grid h-6 min-w-6 place-items-center rounded-full bg-accent px-1.5 text-[12px] font-semibold text-white tabular-nums shadow-[0_2px_8px_rgba(0,0,0,0.2)]">
+                  {groupSize + 1}
+                </span>
+              )}
             </div>
           )}
         </DragOverlay>,
