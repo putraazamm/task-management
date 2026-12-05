@@ -1,9 +1,11 @@
-import { useId, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { Fragment, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import clsx from 'clsx'
 import { useAccount } from '../lib/account'
 import type { Member } from '../types'
-import { useBackground, type BackgroundPref, type ThemePref } from '../lib/theme'
+import { applyAppearance, savedAppearance, type Appearance, type BackgroundPref, type ThemePref } from '../lib/theme'
+import { supabase } from '../lib/supabase'
+import { SHORTCUTS } from '../lib/shortcuts'
 import { Avatar } from './Avatar'
 import { CloseButton } from './Sheet'
 import { copyText, toast } from './Toaster'
@@ -25,13 +27,17 @@ async function toAvatar(file: File, size = 256): Promise<string> {
 
 export function SettingsPanel({
   onClose,
-  theme,
-  onTheme,
+  appearance,
+  onAppearance,
+  onReplayTour,
   onOpenOwner,
 }: {
   onClose: () => void
-  theme: ThemePref
-  onTheme: (t: ThemePref) => void
+  /** The saved appearance */
+  appearance: Appearance
+  onAppearance: (a: Appearance) => void
+  /** Close Settings and play the tutorial again */
+  onReplayTour: () => void
   /** Present only for the Taskie owner */
   onOpenOwner?: () => void
 }) {
@@ -49,7 +55,13 @@ export function SettingsPanel({
   const profileChanged = trimmedName !== me.name || avatar !== me.avatar
   const orgChanged = isAdmin && company.trim() !== org.name
   const valid = trimmedName.length > 0 && (!isAdmin || company.trim().length > 0)
-  const dirty = profileChanged || orgChanged
+  // Appearance previews live, but only sticks once saved.
+  const [look, setLook] = useState<Appearance>(appearance)
+  const lookChanged = look.theme !== appearance.theme || look.background !== appearance.background
+  useEffect(() => applyAppearance(look), [look])
+  // Closed without saving → back to the saved look.
+  useEffect(() => () => applyAppearance(savedAppearance()), [])
+  const dirty = profileChanged || orgChanged || lookChanged
 
   const pickPhoto = async (file?: File) => {
     if (!file) return
@@ -74,6 +86,12 @@ export function SettingsPanel({
     try {
       if (profileChanged) await account.updateMe({ name: trimmedName, avatar })
       if (orgChanged) await account.renameCompany(company.trim())
+      if (lookChanged) {
+        onAppearance(look) // this device, right away
+        // …and the account, so it comes back after signing out or on another device.
+        const { error } = await supabase.auth.updateUser({ data: { appearance: look } })
+        if (error) toast('Appearance saved on this device only')
+      }
       toast('Settings saved')
       onClose()
     } catch (err) {
@@ -160,10 +178,27 @@ export function SettingsPanel({
 
       {isAdmin && <DepartmentsSection />}
 
-      <Section title="Appearance">
-        <ThemeSwitch value={theme} onChange={onTheme} />
+      <Section title="Appearance" footer={lookChanged ? 'Press Save to keep this look. It stays after you sign out.' : 'Saved to your account. It stays after you sign out.'}>
+        <ThemeSwitch value={look.theme} onChange={(theme) => setLook((l) => ({ ...l, theme }))} />
         <p className="mt-4 mb-2 px-1 text-[13px] text-ink-2">Background</p>
-        <BackgroundPicker />
+        <BackgroundPicker value={look.background} onChange={(background) => setLook((l) => ({ ...l, background }))} />
+      </Section>
+
+      <ShortcutsSection />
+
+      <Section title="Help">
+        <Group>
+          <button
+            type="button"
+            onClick={onReplayTour}
+            className="flex min-h-11 w-full items-center justify-between px-4 text-left text-[15px] hover:bg-control-hover"
+          >
+            Show the tutorial again
+            <svg viewBox="0 0 16 16" className="size-3.5 text-ink-3" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+              <path d="M6 3.5 10.5 8 6 12.5" />
+            </svg>
+          </button>
+        </Group>
       </Section>
 
       <PasswordSection />
@@ -741,9 +776,39 @@ const BACKGROUNDS: { id: BackgroundPref; label: string; preview?: React.CSSPrope
   },
 ]
 
-/** Background pattern behind the board (saved on this device). */
-function BackgroundPicker() {
-  const [bg, setBg] = useBackground()
+/** Keyboard shortcuts, grouped (Mac shows ⌘, others Ctrl). */
+function ShortcutsSection() {
+  const mac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent)
+  return (
+    <Section title="Keyboard shortcuts" footer="Single-letter shortcuts work when you’re not typing in a box.">
+      <Group>
+        {SHORTCUTS.map((s) => (
+          <div key={s.label} className="flex min-h-11 items-center justify-between gap-4 px-4 py-2 text-[15px]">
+            <span className="min-w-0 text-ink">{s.label}</span>
+            <span className="flex shrink-0 flex-wrap items-center justify-end gap-1">
+              {s.keys.map((combo, i) => (
+                <Fragment key={i}>
+                  {i > 0 && <span className="px-0.5 text-[12px] text-ink-3">or</span>}
+                  {combo.map((k) => (
+                    <kbd
+                      key={k}
+                      className="min-w-6 rounded-md bg-control px-1.5 py-0.5 text-center font-sans text-[12px] text-ink-2 shadow-[inset_0_-1px_0_var(--line),0_0_0_0.5px_var(--line)]"
+                    >
+                      {k === 'Mod' ? (mac ? '⌘' : 'Ctrl') : k}
+                    </kbd>
+                  ))}
+                </Fragment>
+              ))}
+            </span>
+          </div>
+        ))}
+      </Group>
+    </Section>
+  )
+}
+
+/** Background pattern behind the board. */
+function BackgroundPicker({ value: bg, onChange: setBg }: { value: BackgroundPref; onChange: (b: BackgroundPref) => void }) {
   return (
     <div role="radiogroup" aria-label="Background" className="grid grid-cols-3 gap-2.5">
       {BACKGROUNDS.map((b) => (

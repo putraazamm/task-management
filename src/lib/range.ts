@@ -81,10 +81,11 @@ export function isCarriedOver(task: Task, column: ColumnId, r: Range) {
   return column !== 'done' && !!task.dueAt && new Date(task.dueAt).getTime() < r.start.getTime()
 }
 
-export function filterBoard(board: Board, r: Range, alwaysShowId?: string): Board {
+/** `alwaysShow`: cards kept on screen whatever their dates (being dragged, waiting for confirmation). */
+export function filterBoard(board: Board, r: Range, alwaysShow?: ReadonlySet<string>): Board {
   const out = {} as Board
   for (const c of COLUMNS) {
-    out[c.id] = board[c.id].filter((t) => t.id === alwaysShowId || isVisible(t, c.id, r))
+    out[c.id] = board[c.id].filter((t) => alwaysShow?.has(t.id) || isVisible(t, c.id, r))
   }
   return out
 }

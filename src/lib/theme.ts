@@ -1,72 +1,76 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 
 export type ThemePref = 'system' | 'light' | 'dark'
-const KEY = 'tasks.theme'
+export type BackgroundPref = 'blank' | 'grid' | 'dotted'
+export interface Appearance {
+  theme: ThemePref
+  background: BackgroundPref
+}
 
-function readPref(): ThemePref {
+// Same keys index.html reads before first paint (no flash of the wrong theme).
+const KEY = 'tasks.theme'
+const BG_KEY = 'taskie.background'
+
+const isTheme = (v: unknown): v is ThemePref => v === 'light' || v === 'dark' || v === 'system'
+const isBackground = (v: unknown): v is BackgroundPref => v === 'blank' || v === 'grid' || v === 'dotted'
+
+/** Accepts anything (e.g. account metadata) and returns a valid Appearance or null. */
+export function parseAppearance(v: unknown): Appearance | null {
+  if (!v || typeof v !== 'object') return null
+  const { theme, background } = v as Record<string, unknown>
+  return isTheme(theme) && isBackground(background) ? { theme, background } : null
+}
+
+/** The last saved appearance on this device. */
+export function savedAppearance(): Appearance {
+  let theme: ThemePref = 'system'
+  let background: BackgroundPref = 'blank'
   try {
-    const v = localStorage.getItem(KEY)
-    if (v === 'light' || v === 'dark' || v === 'system') return v
+    const t = localStorage.getItem(KEY)
+    const b = localStorage.getItem(BG_KEY)
+    if (isTheme(t)) theme = t
+    if (isBackground(b)) background = b
   } catch {
-    /* ignore */
+    /* storage unavailable */
   }
-  return 'system'
+  return { theme, background }
 }
 
 const mql = () => window.matchMedia('(prefers-color-scheme: dark)')
 
-function apply(pref: ThemePref) {
-  const dark = pref === 'dark' || (pref === 'system' && mql().matches)
+/** Paint an appearance (used for live preview in Settings too). */
+export function applyAppearance({ theme, background }: Appearance) {
+  const dark = theme === 'dark' || (theme === 'system' && mql().matches)
   document.documentElement.dataset.theme = dark ? 'dark' : 'light'
+  document.documentElement.dataset.bg = background
   document.querySelector('meta[name="theme-color"]')?.setAttribute('content', dark ? '#000000' : '#ffffff')
 }
 
-/** Theme preference for this device (index.html applies it before first paint). */
-export function useTheme() {
-  const [pref, setPref] = useState<ThemePref>(readPref)
+/**
+ * The saved appearance. Saving keeps it on this device (it stays after signing out)
+ * and the caller also stores it on the account so it follows the person to other devices.
+ */
+export function useAppearance() {
+  const [appearance, setState] = useState<Appearance>(savedAppearance)
+
+  const save = useCallback((next: Appearance) => {
+    try {
+      localStorage.setItem(KEY, next.theme)
+      localStorage.setItem(BG_KEY, next.background)
+    } catch {
+      /* storage unavailable */
+    }
+    setState((prev) => (prev.theme === next.theme && prev.background === next.background ? prev : next))
+  }, [])
 
   useEffect(() => {
-    apply(pref)
-    try {
-      localStorage.setItem(KEY, pref)
-    } catch {
-      /* ignore */
-    }
-    if (pref !== 'system') return
+    applyAppearance(appearance)
+    if (appearance.theme !== 'system') return
     const m = mql()
-    const onChange = () => apply('system')
+    const onChange = () => applyAppearance(savedAppearance())
     m.addEventListener('change', onChange)
     return () => m.removeEventListener('change', onChange)
-  }, [pref])
+  }, [appearance])
 
-  return [pref, setPref] as const
-}
-
-export type BackgroundPref = 'blank' | 'grid' | 'dotted'
-const BG_KEY = 'taskie.background'
-
-function readBackground(): BackgroundPref {
-  try {
-    const v = localStorage.getItem(BG_KEY)
-    if (v === 'blank' || v === 'grid' || v === 'dotted') return v
-  } catch {
-    /* ignore */
-  }
-  return 'blank'
-}
-
-/** Background pattern behind the board, for this device. */
-export function useBackground() {
-  const [bg, setBg] = useState<BackgroundPref>(readBackground)
-
-  useEffect(() => {
-    document.documentElement.dataset.bg = bg
-    try {
-      localStorage.setItem(BG_KEY, bg)
-    } catch {
-      /* ignore */
-    }
-  }, [bg])
-
-  return [bg, setBg] as const
+  return [appearance, save] as const
 }

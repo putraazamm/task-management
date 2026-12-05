@@ -25,6 +25,7 @@ export function ColumnTabs({
     <nav
       ref={navRef}
       aria-label="Columns"
+      data-tour="column-tabs"
       className="scroll-none -mx-4 mb-3 flex gap-1 overflow-x-auto px-4 md:hidden"
     >
       {COLUMNS.map((c, i) => (
@@ -32,6 +33,7 @@ export function ColumnTabs({
           key={c.id}
           type="button"
           onClick={() => onSelect(i)}
+          data-tab={c.id}
           aria-current={i === active}
           className={clsx(
             'relative shrink-0 rounded-full px-3 py-1.5 text-[13px] whitespace-nowrap transition-colors duration-200',

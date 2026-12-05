@@ -100,6 +100,7 @@ export function Header({
         <motion.button
           type="button"
           onClick={onOpenSettings}
+          data-tour="settings"
           aria-label="Open settings"
           title="Settings"
           whileHover={{ scale: 1.05 }}
@@ -201,7 +202,7 @@ function DateButton({
   useDismiss(open, setOpen, ref)
 
   return (
-    <div ref={ref} className="relative flex flex-1 md:flex-none">
+    <div ref={ref} data-tour="date" className="relative flex flex-1 md:flex-none">
       <button
         type="button"
         aria-haspopup="dialog"
@@ -269,7 +270,7 @@ function TodayMenu({ mode, isCurrent, onToday }: { mode: ViewMode; isCurrent: bo
   useDismiss(open, setOpen, ref)
 
   return (
-    <div ref={ref} className="relative flex shrink-0">
+    <div ref={ref} data-tour="today" className="relative flex shrink-0">
       <button
         type="button"
         aria-haspopup="menu"
@@ -321,7 +322,7 @@ function TodayMenu({ mode, isCurrent, onToday }: { mode: ViewMode; isCurrent: bo
 /** iOS-style segmented control */
 function ModeSwitch({ mode, onMode }: { mode: ViewMode; onMode: (m: ViewMode) => void }) {
   return (
-    <div role="radiogroup" aria-label="Time frame" className="flex h-8 flex-1 rounded-full bg-control p-0.5 shadow-[0_0_0_0.5px_var(--line)] md:order-1 md:flex-none">
+    <div role="radiogroup" aria-label="Time frame" data-tour="timeframe" className="flex h-8 flex-1 rounded-full bg-control p-0.5 shadow-[0_0_0_0.5px_var(--line)] md:order-1 md:flex-none">
       {MODES.map((m) => (
         <button
           key={m.id}
@@ -367,7 +368,7 @@ function SortMenu({ sortMode, onSort }: { sortMode: SortMode | null; onSort: (mo
   }, [open])
 
   return (
-    <div ref={ref} className="relative">
+    <div ref={ref} data-tour="sort" className="relative">
       <button
         type="button"
         aria-haspopup="menu"
@@ -458,7 +459,7 @@ function PersonSwitch({ views, view, onView }: { views: ViewOption[]; view: stri
   if (!current) return null
 
   return (
-    <div ref={ref} className="relative flex w-full items-center gap-1.5 md:order-0 md:w-auto">
+    <div ref={ref} data-tour="people" className="relative flex w-full items-center gap-1.5 md:order-0 md:w-auto">
       <button type="button" aria-label="Previous board" onClick={() => step(-1)} className={clsx(pill, 'grid size-8 shrink-0 place-items-center text-ink-2')}>
         <Chevron dir="left" />
       </button>
@@ -564,6 +565,7 @@ function DepartmentPicker({
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-label={`Department: ${name}. Change department`}
+        data-tour="department"
         onClick={() => setOpen((o) => !o)}
         className="-mx-1.5 flex items-center gap-1 rounded-md px-1.5 py-0.5 tracking-[0.06em] uppercase transition-colors hover:bg-control-hover hover:text-ink"
       >
