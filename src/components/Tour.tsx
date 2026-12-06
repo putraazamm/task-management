@@ -9,7 +9,12 @@ export interface TourStep {
   target?: string[]
   title: string
   body: string
+  /** Which screen the step is on (e.g. 'settings'); the tour asks for it to be opened first */
+  place?: string
 }
+
+/** Time for a screen (e.g. the Settings sheet) to slide in before measuring */
+const PLACE_SETTLE_MS = 600
 
 interface Box {
   x: number
@@ -42,6 +47,22 @@ const boxOf = (el: HTMLElement): Box => {
 
 type Side = 'below' | 'above' | 'right' | 'left' | 'center'
 
+/**
+ * A target too tall to point at from any side (a long list on a phone) is cut down to its top
+ * part, so the card and arrow fit underneath instead of covering it.
+ */
+function fitBox(t: Box | null, cw: number, ch: number): Box | null {
+  if (!t) return null
+  const vw = innerWidth
+  const vh = innerHeight
+  const sideways = t.x + t.w + GAP + cw < vw - MARGIN || t.x - GAP - cw > MARGIN
+  const vertical = t.y + t.h + GAP + ch < vh - MARGIN || t.y - GAP - ch > MARGIN
+  if (sideways || vertical) return t
+  const top = Math.max(MARGIN, t.y)
+  const h = vh - MARGIN - GAP - ch - top
+  return h >= 80 ? { ...t, y: top, h } : t
+}
+
 /** Where the card goes, and the arrow from the card's edge to the target. */
 function layout(t: Box | null, cw: number, ch: number) {
   const vw = innerWidth
@@ -62,7 +83,12 @@ function layout(t: Box | null, cw: number, ch: number) {
     left: t.x - GAP - cw > MARGIN,
   }
   const side = (['below', 'above', 'right', 'left'] as const).find((s) => fits[s])
-  if (!side) return center
+  if (!side) {
+    // Too big to point at (e.g. a long list on a phone): park the card in the larger free strip.
+    const room = Math.max(t.y, vh - t.y - t.h)
+    if (room < ch + MARGIN * 2) return center
+    return { ...center, y: t.y > vh - t.y - t.h ? MARGIN : vh - ch - MARGIN }
+  }
 
   let x: number, y: number, from: [number, number], to: [number, number]
   if (side === 'below' || side === 'above') {
@@ -122,7 +148,17 @@ function loopPath(box: Box) {
   ].join(' ')
 }
 
-export function Tour({ steps, onFinish }: { steps: TourStep[]; onFinish: (completed: boolean) => void }) {
+export function Tour({
+  steps,
+  onFinish,
+  onPlace,
+}: {
+  steps: TourStep[]
+  /** `visited`: every place the tour reached, so only those are marked as seen */
+  onFinish: (completed: boolean, visited: string[]) => void
+  /** Open the screen a step is on */
+  onPlace?: (place: string) => void
+}) {
   const [index, setIndex] = useState(0)
   const [dir, setDir] = useState(1)
   const [target, setTarget] = useState<Box | null>(null)
@@ -133,6 +169,24 @@ export function Tour({ steps, onFinish }: { steps: TourStep[]; onFinish: (comple
   const maskId = `${filterId}-mask`
   const step = steps[index]
   const last = index === steps.length - 1
+  const placeRef = useRef(steps[0]?.place)
+  const visited = useRef(new Set<string>())
+  /** The step whose screen is ready to be measured */
+  const [arrived, setArrived] = useState(-1)
+  // Long scrolling panels (Settings) read best with the target in the middle.
+  const scrollBlock: ScrollLogicalPosition = step.place && step.place !== 'board' ? 'center' : 'nearest'
+  const finish = (completed: boolean) => onFinish(completed, [...visited.current])
+
+  // Switch screens first when this step lives somewhere else.
+  useLayoutEffect(() => {
+    if (step.place) visited.current.add(step.place)
+    if (!step.place || step.place === placeRef.current || !onPlace) return setArrived(index)
+    placeRef.current = step.place
+    onPlace(step.place)
+    setTarget(null)
+    const t = setTimeout(() => setArrived(index), PLACE_SETTLE_MS)
+    return () => clearTimeout(t)
+  }, [index])
 
   // Find (and if needed, scroll to) this step's target; skip steps with nothing on screen.
   const measure = useCallback(() => {
@@ -142,6 +196,7 @@ export function Tour({ steps, onFinish }: { steps: TourStep[]; onFinish: (comple
   }, [step])
 
   useLayoutEffect(() => {
+    if (arrived !== index) return
     if (!step.target) {
       setTarget(null)
       return
@@ -151,7 +206,7 @@ export function Tour({ steps, onFinish }: { steps: TourStep[]; onFinish: (comple
       // Maybe it's just scrolled out of view (e.g. a column on a phone).
       const any = step.target.map((s) => document.querySelector<HTMLElement>(s)).find(Boolean)
       if (any) {
-        any.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' })
+        any.scrollIntoView({ block: scrollBlock, inline: 'nearest', behavior: 'smooth' })
         const t = setTimeout(() => {
           el = findTarget(step.target)
           if (el) setTarget(boxOf(el))
@@ -162,12 +217,12 @@ export function Tour({ steps, onFinish }: { steps: TourStep[]; onFinish: (comple
       go(dir)
       return
     }
-    el.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    el.scrollIntoView({ block: scrollBlock, inline: 'nearest' })
     setTarget(boxOf(el))
     // Re-measure once any layout animation has settled.
     const t = setTimeout(measure, 350)
     return () => clearTimeout(t)
-  }, [index])
+  }, [arrived])
 
   useEffect(() => {
     addEventListener('resize', measure)
@@ -196,7 +251,7 @@ export function Tour({ steps, onFinish }: { steps: TourStep[]; onFinish: (comple
 
   function go(d: number) {
     const next = index + d
-    if (next >= steps.length) return onFinish(true)
+    if (next >= steps.length) return finish(true)
     if (next < 0) return
     setDir(d)
     setIndex(next)
@@ -204,7 +259,7 @@ export function Tour({ steps, onFinish }: { steps: TourStep[]; onFinish: (comple
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onFinish(false)
+      if (e.key === 'Escape') finish(false)
       else if (e.key === 'ArrowRight') go(1)
       else if (e.key === 'ArrowLeft') go(-1)
       else return
@@ -216,7 +271,8 @@ export function Tour({ steps, onFinish }: { steps: TourStep[]; onFinish: (comple
   })
 
   const cw = Math.min(320, innerWidth - MARGIN * 2)
-  const pos = layout(target, cw, cardSize.h)
+  const shown = fitBox(target, cw, cardSize.h)
+  const pos = layout(shown, cw, cardSize.h)
   const paths = pos.arrow ? arrowPaths(pos.arrow.from, pos.arrow.to) : null
   const spring = { type: 'spring' as const, stiffness: 300, damping: 32 }
 
@@ -236,10 +292,10 @@ export function Tour({ steps, onFinish }: { steps: TourStep[]; onFinish: (comple
           </filter>
           <mask id={maskId}>
             <rect width="100%" height="100%" fill="white" />
-            {target && (
+            {shown && (
               <motion.rect
                 initial={false}
-                animate={{ x: target.x, y: target.y, width: target.w, height: target.h }}
+                animate={{ x: shown.x, y: shown.y, width: shown.w, height: shown.h }}
                 transition={spring}
                 rx={14}
                 fill="black"
@@ -250,10 +306,10 @@ export function Tour({ steps, onFinish }: { steps: TourStep[]; onFinish: (comple
         <rect width="100%" height="100%" fill="rgba(0,0,0,0.55)" mask={`url(#${maskId})`} />
 
         <g filter={`url(#${filterId})`} fill="none" stroke="#fff" strokeLinecap="round" strokeLinejoin="round">
-          {target && (
+          {shown && (
             <motion.path
               key={`loop-${index}`}
-              d={loopPath(target)}
+              d={loopPath(shown)}
               strokeWidth={2.2}
               strokeOpacity={0.95}
               initial={{ pathLength: 0 }}
@@ -340,7 +396,7 @@ export function Tour({ steps, onFinish }: { steps: TourStep[]; onFinish: (comple
         </div>
         <div className="mt-3 flex items-center justify-end gap-2">
           {!last && (
-            <button type="button" onClick={() => onFinish(false)} className="mr-auto h-9 rounded-full px-1 text-[13px] text-ink-2 hover:text-ink">
+            <button type="button" onClick={() => finish(false)} className="mr-auto h-9 rounded-full px-1 text-[13px] text-ink-2 hover:text-ink">
               Skip
             </button>
           )}
