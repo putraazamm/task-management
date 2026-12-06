@@ -5,7 +5,8 @@ import { COLUMNS } from './types'
 import { AccountContext, useAccountState, useSession, type Account } from './lib/account'
 import { parseAppearance, useAppearance, type Appearance } from './lib/theme'
 import { ignoreShortcut } from './lib/shortcuts'
-import { Tour, type TourStep } from './components/Tour'
+import { Tour } from './components/Tour'
+import { coveredBy, dueTour, fullTour, seenTours, type TourDef, type TourPlace } from './lib/tours'
 import { useBoard } from './lib/useBoard'
 import { filterBoard, getRange, rangeLabel, shiftAnchor } from './lib/range'
 import { allTasks, locate, removeTask, subtaskStats, upsertTask } from './lib/boardOps'
@@ -112,8 +113,8 @@ function SignedIn({
   useEffect(() => {
     if (accountLook) onAppearance(accountLook)
   }, [accountLook?.theme, accountLook?.background, onAppearance])
-  // Tutorial plays once per person (existing accounts included); remembered on the account.
-  const [tourDone] = useState(() => session.user.user_metadata?.tour_done === true)
+  // Each tutorial plays once per person (existing accounts included); remembered on the account.
+  const [toursSeen] = useState(() => seenTours(session.user.user_metadata))
   useEffect(() => {
     if (name !== null) onGreeting({ name, firstTime: !welcomed })
     // `welcomed` flips during the intro; keep the first answer
@@ -148,7 +149,7 @@ function SignedIn({
         appearance={appearance}
         onAppearance={onAppearance}
         introPlaying={introPlaying}
-        tourDone={tourDone}
+        toursSeen={toursSeen}
         onReady={onReady}
       />
     </AccountContext.Provider>
@@ -160,14 +161,14 @@ function BoardApp({
   appearance,
   onAppearance,
   introPlaying,
-  tourDone,
+  toursSeen,
   onReady,
 }: {
   account: Account
   appearance: Appearance
   onAppearance: (a: Appearance) => void
   introPlaying: boolean
-  tourDone: boolean
+  toursSeen: ReadonlySet<string>
   onReady: () => void
 }) {
   const [draggingId, setDraggingId] = useState<string | null>(null)
@@ -415,46 +416,44 @@ function BoardApp({
   }, [pendingDone, setBoard])
   const clearCheer = useCallback(() => setCheer(null), [])
 
-  // ----- Tutorial -----
-  const [tourOpen, setTourOpen] = useState(false)
-  const tourStarted = useRef(tourDone)
+  // ----- Tutorials (see lib/tours.ts) -----
+  const [tour, setTour] = useState<TourDef | null>(null)
+  const seenRef = useRef(new Set(toursSeen))
+  const tourPlace: TourPlace | null = modal?.kind === 'settings' ? 'settings' : modal || ownerOpen ? null : 'board'
   useEffect(() => {
-    // First time: once the welcome has faded and nothing else is open.
-    if (tourStarted.current || introPlaying || !loaded || modal) return
-    const t = setTimeout(() => {
-      tourStarted.current = true
-      setTourOpen(true)
-    }, 700)
+    // Plays by itself the first time someone reaches a screen, once nothing else is going on.
+    if (tour || introPlaying || !loaded || !tourPlace || pendingDone || draggingId) return
+    const due = dueTour(tourPlace, seenRef.current)
+    if (!due) return
+    const t = setTimeout(() => setTour(due), tourPlace === 'settings' ? 550 : 700)
     return () => clearTimeout(t)
-  }, [introPlaying, loaded, modal])
-  const finishTour = useCallback(() => {
-    setTourOpen(false)
-    if (!tourDone) void supabase.auth.updateUser({ data: { tour_done: true } })
-  }, [tourDone])
-  const tourSteps = useMemo<TourStep[]>(
-    () => [
-      { id: 'hello', title: 'Quick tour', body: `Hi ${account.me.name}! Let me show you around Taskie. It takes less than a minute.` },
-      { id: 'settings', target: ['[data-tour="settings"]'], title: 'You & Settings', body: 'Tap your photo for Settings: name, photo, password, light or dark look, background, and keyboard shortcuts.' },
-      { id: 'department', target: ['[data-tour="department"]'], title: 'Departments', body: 'Switch between your company’s departments. Each one has its own board.' },
-      { id: 'people', target: ['[data-tour="people"]'], title: 'Whose board', body: 'See everyone’s tasks, just yours, or one teammate’s. Other people’s boards are view-only.' },
-      { id: 'timeframe', target: ['[data-tour="timeframe"]'], title: 'Day, Week, Month', body: 'How much time the board shows. Unfinished tasks carry over into the next day, week or month.' },
-      { id: 'date', target: ['[data-tour="date"]'], title: 'Pick a date', body: 'Tap the date to choose from a calendar. The arrows on each side step back and forward.' },
-      { id: 'today', target: ['[data-tour="today"]'], title: 'Today', body: 'Lost in time? Jump back to today, this week or this month.' },
-      { id: 'sort', target: ['[data-tour="sort"]'], title: 'Sort', body: 'Line up every column by priority or by due date.' },
-      { id: 'columns', target: ['[data-tour="column-tabs"]', '[data-column="todo"] > header'], title: 'Columns', body: 'Tasks travel left to right: Backlog → To Do → In Progress → Review → Done.' },
-      { id: 'card', target: ['[data-task-id]'], title: 'Tasks', body: 'Drag a card to another column (on a phone, press and hold first). Tap it to see all its details.' },
-      { id: 'select', target: ['[data-task-id] [role="checkbox"]'], title: 'Move several at once', body: 'Tick this circle, or Shift + click cards, to select a few and move them together.' },
-      { id: 'done', target: ['[data-tab="done"]', '[data-column="done"] > header'], title: 'Done!', body: 'Finished a task? Drop it in Done. We’ll double-check with you, then celebrate.' },
-      { id: 'new', target: ['[data-tour="new"]'], title: 'New task', body: 'Create a task here, or just press N on your keyboard.' },
-      { id: 'bye', title: 'You’re all set!', body: 'You can watch this again any time from Settings → Help.' },
-    ],
-    [account.me.name],
+  }, [tour, introPlaying, loaded, tourPlace, pendingDone, draggingId])
+  const finishTour = useCallback((_completed: boolean, visited: string[]) => {
+    setTour(null)
+    const seen = seenRef.current
+    const fresh = coveredBy(visited).filter((id) => !seen.has(id))
+    if (!fresh.length) return
+    fresh.forEach((id) => seen.add(id))
+    void supabase.auth.updateUser({ data: { tours_seen: [...seen] } })
+  }, [])
+  const tourSteps = useMemo(
+    () =>
+      tour
+        ?.steps({ name: account.me.name, isAdmin: account.isAdmin, isOwner: account.isOwner })
+        .map((s) => ({ ...s, place: s.place ?? tour.place })) ?? [],
+    [tour, account.me.name, account.isAdmin, account.isOwner],
   )
+  // The tutorial opens and closes Settings as it goes.
+  const showPlace = useCallback((place: string) => setModal(place === 'settings' ? { kind: 'settings' } : null), [])
+  const replayTour = useCallback(() => {
+    setModal(null)
+    setTimeout(() => setTour(fullTour('board')), 350)
+  }, [])
 
   // ----- Keyboard shortcuts (listed in Settings) -----
   const shortcutRef = useRef<(e: KeyboardEvent) => void>(() => {})
   shortcutRef.current = (e) => {
-    if (modal || tourOpen || pendingDone || draggingId || ownerOpen || ignoreShortcut(e)) return
+    if (modal || tour || pendingDone || draggingId || ownerOpen || ignoreShortcut(e)) return
     const k = e.key.length === 1 ? e.key.toLowerCase() : e.key
     if (k === 'n') setModal({ kind: 'create', id: crypto.randomUUID() })
     else if (k === 't') goToday(viewMode)
@@ -548,10 +547,7 @@ function BoardApp({
               onClose={closeModal}
               appearance={appearance}
               onAppearance={onAppearance}
-              onReplayTour={() => {
-                setModal(null)
-                setTimeout(() => setTourOpen(true), 350)
-              }}
+              onReplayTour={replayTour}
               onOpenOwner={account.isOwner ? () => {
                 setModal(null)
                 setOwnerOpen(true)
@@ -593,7 +589,9 @@ function BoardApp({
         <SelectionBar count={selected.size} disabled={selectedColumns} onMove={moveSelected} onClear={clearSelection} />
         <ConfirmDone title={pendingTitle} onConfirm={confirmDone} onCancel={cancelDone} />
         <Cheer cheer={cheer} onDone={clearCheer} />
-        <AnimatePresence>{tourOpen && <Tour key="tour" steps={tourSteps} onFinish={finishTour} />}</AnimatePresence>
+        <AnimatePresence>
+          {tour && <Tour key={tour.id} steps={tourSteps} onPlace={showPlace} onFinish={finishTour} />}
+        </AnimatePresence>
       </BoardContext.Provider>
   )
 }

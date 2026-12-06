@@ -36,7 +36,7 @@ export function SettingsPanel({
   /** The saved appearance */
   appearance: Appearance
   onAppearance: (a: Appearance) => void
-  /** Close Settings and play the tutorial again */
+  /** Close Settings and play the tutorial again (it comes back here for the Settings part) */
   onReplayTour: () => void
   /** Present only for the Taskie owner */
   onOpenOwner?: () => void
@@ -112,7 +112,7 @@ export function SettingsPanel({
 
       {/* Photo + identity */}
       <div className="flex flex-col items-center pb-2 text-center">
-        <div className="relative">
+        <div className="relative" data-tour="s-photo">
           <motion.div key={avatar ?? 'none'} initial={{ opacity: 0.4, scale: 0.96 }} animate={{ opacity: 1, scale: 1 }}>
             <Avatar member={{ ...me, name: trimmedName || me.name, avatar }} size={96} />
           </motion.div>
@@ -154,7 +154,7 @@ export function SettingsPanel({
         </span>
       </div>
 
-      <Section title="Profile">
+      <Section title="Profile" tour="s-profile">
         <Group>
           <InputRow label="Username" value={name} onChange={setName} autoComplete="username" maxLength={40} />
         </Group>
@@ -162,6 +162,7 @@ export function SettingsPanel({
 
       <Section
         title="Organization"
+        tour="s-org"
         footer={isAdmin ? 'Shown under the welcome message for everyone in your company.' : 'Only an admin can change these.'}
       >
         <Group>
@@ -178,7 +179,7 @@ export function SettingsPanel({
 
       {isAdmin && <DepartmentsSection />}
 
-      <Section title="Appearance" footer={lookChanged ? 'Press Save to keep this look. It stays after you sign out.' : 'Saved to your account. It stays after you sign out.'}>
+      <Section title="Appearance" tour="s-appearance" footer={lookChanged ? 'Press Save to keep this look. It stays after you sign out.' : 'Saved to your account. It stays after you sign out.'}>
         <ThemeSwitch value={look.theme} onChange={(theme) => setLook((l) => ({ ...l, theme }))} />
         <p className="mt-4 mb-2 px-1 text-[13px] text-ink-2">Background</p>
         <BackgroundPicker value={look.background} onChange={(background) => setLook((l) => ({ ...l, background }))} />
@@ -186,7 +187,7 @@ export function SettingsPanel({
 
       <ShortcutsSection />
 
-      <Section title="Help">
+      <Section title="Help" tour="s-help">
         <Group>
           <button
             type="button"
@@ -206,7 +207,7 @@ export function SettingsPanel({
       {isAdmin && <TeamSection />}
 
       {onOpenOwner && (
-        <Section title="Taskie owner" footer="Only you see this. Manage companies and their admins; task contents stay private to each company.">
+        <Section title="Taskie owner" tour="s-owner" footer="Only you see this. Manage companies and their admins; task contents stay private to each company.">
           <Group>
             <button
               type="button"
@@ -237,7 +238,7 @@ export function SettingsPanel({
       {saveError && <p className="mt-4 px-1 text-[13px] text-[var(--p-high)]">{saveError}</p>}
 
       {/* Footer */}
-      <div className="sticky bottom-0 -mx-5 mt-6 flex gap-2.5 border-t border-[var(--line)] bg-[var(--sheet)] px-5 py-3 backdrop-blur-xl md:-mx-9 md:justify-end md:px-9 md:py-5">
+      <div data-tour="s-save" className="sticky bottom-0 -mx-5 mt-6 flex gap-2.5 border-t border-[var(--line)] bg-[var(--sheet)] px-5 py-3 backdrop-blur-xl md:-mx-9 md:justify-end md:px-9 md:py-5">
         <button
           type="button"
           onClick={onClose}
@@ -297,6 +298,7 @@ function PasswordSection() {
   return (
     <Section
       title="Password"
+      tour="s-password"
       footer={hasPassword ? undefined : 'You sign in with Google. Set a password to also sign in with your email.'}
     >
       <form onSubmit={submit}>
@@ -366,7 +368,7 @@ function DepartmentsSection() {
   }
 
   return (
-    <Section title="Departments" footer="Each department has its own board. Teammates see only their department.">
+    <Section title="Departments" tour="s-departments" footer="Each department has its own board. Teammates see only their department.">
       <Group>
         {departments.map((d) => {
           const people = members.filter((m) => m.departmentId === d.id).length
@@ -540,7 +542,7 @@ function TeamSection() {
 
   return (
     <Section title="Team" footer="Only admins see this. Teammates sign in with the email and temporary password you give them, then change it in Settings.">
-      <Group>
+      <Group tour="s-team">
         {members.map((m) => (
           <div key={m.id} className="flex min-h-14 flex-wrap items-center gap-x-3 gap-y-1.5 px-4 py-2.5">
             <Avatar member={m} size={32} />
@@ -652,7 +654,7 @@ function TeamSection() {
         )}
       </AnimatePresence>
 
-      <form onSubmit={add} className="mt-3">
+      <form onSubmit={add} className="mt-3" data-tour="s-add">
         <Group>
           <InputRow label="Name" value={name} onChange={setName} maxLength={40} placeholder="Teammate’s name" />
           <InputRow label="Email" type="email" value={email} onChange={setEmail} autoComplete="off" placeholder="name@company.com" />
@@ -688,9 +690,9 @@ function TeamSection() {
 
 // ---------- building blocks (iOS Settings style) ----------
 
-function Section({ title, footer, children }: { title: string; footer?: string; children: ReactNode }) {
+function Section({ title, footer, tour, children }: { title: string; footer?: string; tour?: string; children: ReactNode }) {
   return (
-    <section className="mt-6">
+    <section className="mt-6" data-tour={tour}>
       <h3 className="mb-2 px-1 text-[12px] font-medium tracking-wide text-ink-2 uppercase">{title}</h3>
       {children}
       {footer && <p className="mt-2 px-1 text-[12px] text-ink-3">{footer}</p>}
@@ -698,9 +700,9 @@ function Section({ title, footer, children }: { title: string; footer?: string; 
   )
 }
 
-function Group({ children }: { children: ReactNode }) {
+function Group({ tour, children }: { tour?: string; children: ReactNode }) {
   return (
-    <div className="divide-y divide-[var(--line)] overflow-hidden rounded-2xl bg-field shadow-[0_0_0_1px_var(--line)]">
+    <div data-tour={tour} className="divide-y divide-[var(--line)] overflow-hidden rounded-2xl bg-field shadow-[0_0_0_1px_var(--line)]">
       {children}
     </div>
   )
@@ -780,7 +782,7 @@ const BACKGROUNDS: { id: BackgroundPref; label: string; preview?: React.CSSPrope
 function ShortcutsSection() {
   const mac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent)
   return (
-    <Section title="Keyboard shortcuts" footer="Single-letter shortcuts work when you’re not typing in a box.">
+    <Section title="Keyboard shortcuts" tour="s-shortcuts" footer="Single-letter shortcuts work when you’re not typing in a box.">
       <Group>
         {SHORTCUTS.map((s) => (
           <div key={s.label} className="flex min-h-11 items-center justify-between gap-4 px-4 py-2 text-[15px]">
