@@ -29,6 +29,13 @@ export interface TourDef {
   steps: (c: TourContext) => TourStep[]
 }
 
+const ACCOUNTS_STEP: TourStep = {
+  id: 's-accounts',
+  target: ['[data-tour="s-accounts"]'],
+  title: 'Switch accounts',
+  body: 'Have a personal and a work account? Add both here, label them, and switch with one tap. No password each time.',
+}
+
 const BOARD: TourDef = {
   id: 'board',
   place: 'board',
@@ -72,6 +79,7 @@ const SETTINGS: TourDef = {
           : 'Everything about you and how Taskie looks lives here. Here’s a quick look.',
       },
       { id: 's-photo', target: ['[data-tour="s-photo"]'], title: 'Your photo', body: 'Tap the camera to add a photo. Teammates see it on the tasks you give and get.' },
+      ACCOUNTS_STEP,
       { id: 's-profile', target: ['[data-tour="s-profile"]'], title: 'Your name', body: 'How you appear on the board and on everyone’s tasks.' },
       isAdmin
         ? { id: 's-org', target: ['[data-tour="s-org"]'], title: 'Company', body: 'Rename your company. Everyone in it sees the new name.' }
@@ -112,8 +120,18 @@ const SETTINGS: TourDef = {
   },
 }
 
+// ---------- What's new ----------
+
+/** Dec 2026: several accounts on one device */
+const ACCOUNTS: TourDef = {
+  id: 'accounts',
+  place: 'settings',
+  partOf: 'settings',
+  steps: () => [{ ...ACCOUNTS_STEP, title: 'New: more than one account' }],
+}
+
 /** Short "what's new" tours go here, each with `partOf`. */
-export const TOURS: TourDef[] = [BOARD, SETTINGS]
+export const TOURS: TourDef[] = [BOARD, SETTINGS, ACCOUNTS]
 
 export const fullTour = (place: TourPlace) => TOURS.find((t) => t.place === place && !t.partOf)!
 

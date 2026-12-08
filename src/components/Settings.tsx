@@ -7,6 +7,8 @@ import { applyAppearance, savedAppearance, type Appearance, type BackgroundPref,
 import { supabase } from '../lib/supabase'
 import { SHORTCUTS } from '../lib/shortcuts'
 import { Avatar } from './Avatar'
+import { AccountSwitcher } from './AccountSwitcher'
+import { useSavedAccounts } from '../lib/accounts'
 import { CloseButton } from './Sheet'
 import { copyText, toast } from './Toaster'
 
@@ -43,6 +45,7 @@ export function SettingsPanel({
 }) {
   const account = useAccount()
   const { me, isAdmin, company: org } = account
+  const myLabel = useSavedAccounts().find((a) => a.id === me.id)?.label
 
   const [name, setName] = useState(me.name)
   const [avatar, setAvatar] = useState<string | undefined>(me.avatar)
@@ -152,6 +155,7 @@ export function SettingsPanel({
         <span className="mt-1.5 rounded-full bg-control px-2.5 py-0.5 text-[12px] font-medium text-ink-2">
           {isAdmin ? 'Admin' : 'Teammate'}
         </span>
+        <AccountSwitcher currentId={me.id} label={myLabel} />
       </div>
 
       <Section title="Profile" tour="s-profile">
