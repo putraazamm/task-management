@@ -1,6 +1,9 @@
 import { useState, type FormEvent } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { googleEnabled, supabase } from '../lib/supabase'
+import { switchTo, useSavedAccounts } from '../lib/accounts'
+import { AccountRow } from './AccountSwitcher'
+import { toast } from './Toaster'
 import { markIntroForRedirect } from './WelcomeIntro'
 
 /** Error passed back in the URL after a Google sign-in was refused. */
@@ -15,8 +18,21 @@ function oauthError() {
 }
 
 /** `onSigningIn(true)` arms the welcome intro; it only shows once a session exists. */
-export function Login({ onSigningIn }: { onSigningIn: (on: boolean) => void }) {
-  const [email, setEmail] = useState('')
+export function Login({
+  onSigningIn,
+  adding,
+  currentId,
+}: {
+  onSigningIn: (on: boolean) => void
+  /** Adding another account while still signed in to the current one */
+  adding?: { email?: string; onCancel: () => void }
+  currentId?: string
+}) {
+  const saved = useSavedAccounts()
+  const current = saved.find((a) => a.id === currentId)
+  // Accounts already on this device: one tap to use them, no password.
+  const others = saved.filter((a) => a.id !== currentId)
+  const [email, setEmail] = useState(adding?.email ?? '')
   const [password, setPassword] = useState('')
   const [error, setError] = useState<string | null>(oauthError)
   const [busy, setBusy] = useState(false)
@@ -55,9 +71,39 @@ export function Login({ onSigningIn }: { onSigningIn: (on: boolean) => void }) {
       >
         <div className="mb-8 flex flex-col items-center text-center">
           <img src="/favicon.svg" alt="" className="mb-4 size-16 rounded-[18px] shadow-[var(--shadow-lift)]" />
-          <h1 className="text-[28px] font-semibold tracking-[-0.02em]">Taskie</h1>
-          <p className="mt-1 text-[15px] text-ink-2">Sign in to your team’s board</p>
+          <h1 className="text-[28px] font-semibold tracking-[-0.02em]">{adding ? 'Add an account' : 'Taskie'}</h1>
+          <p className="mt-1 text-[15px] text-ink-2">
+            {adding ? 'Sign in with another account that’s already on a Taskie team.' : 'Sign in to your team’s board'}
+          </p>
         </div>
+
+        {others.length > 0 && (
+          <div className="mb-6">
+            <p className="mb-2 px-1 text-[12px] font-medium tracking-wide text-ink-2 uppercase">On this device</p>
+            <div className="divide-y divide-[var(--line)] overflow-hidden rounded-2xl bg-field shadow-[0_0_0_1px_var(--line)]">
+              {others.map((a) => (
+                <AccountRow
+                  key={a.id}
+                  account={a}
+                  onClick={async () => {
+                    if (a.expired) {
+                      setEmail(a.email)
+                      setError('Your sign-in for this account ran out. Enter its password to continue.')
+                      return
+                    }
+                    if (await switchTo(a.id)) {
+                      adding?.onCancel()
+                      toast(`Switched to ${a.name}${a.label ? ` (${a.label})` : ''}`)
+                    } else {
+                      setEmail(a.email)
+                      setError('Your sign-in for this account ran out. Enter its password to continue.')
+                    }
+                  }}
+                />
+              ))}
+            </div>
+          </div>
+        )}
 
         <form onSubmit={submit} className="space-y-3">
           <div className="divide-y divide-[var(--line)] overflow-hidden rounded-2xl bg-field shadow-[0_0_0_1px_var(--line)] focus-within:shadow-[0_0_0_2px_var(--accent)]">
@@ -127,6 +173,16 @@ export function Login({ onSigningIn }: { onSigningIn: (on: boolean) => void }) {
               Continue with Google
             </button>
           </>
+        )}
+
+        {adding && (
+          <button
+            type="button"
+            onClick={adding.onCancel}
+            className="mt-3 h-12 w-full rounded-xl bg-control text-[16px] text-ink transition-[background-color,transform] hover:bg-control-hover active:scale-[0.98]"
+          >
+            {current ? `Back to ${current.name}` : 'Cancel'}
+          </button>
         )}
 
         <div className="mt-6 text-center text-[14px]">

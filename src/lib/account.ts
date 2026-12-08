@@ -3,6 +3,7 @@ import type { Session } from '@supabase/supabase-js'
 import { FunctionsHttpError } from '@supabase/supabase-js'
 import type { Company, Department, Member, Role } from '../types'
 import { supabase } from './supabase'
+import { rememberSession, sessionChanged, signOutCurrent } from './accounts'
 
 // ---------- session ----------
 
@@ -12,10 +13,16 @@ export function useSession() {
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data }) => {
+      if (data.session) rememberSession(data.session)
       setSession(data.session)
       setLoading(false)
     })
-    const { data } = supabase.auth.onAuthStateChange((_event, s) => setSession(s))
+    const { data } = supabase.auth.onAuthStateChange((event, s) => {
+      // Remember every account signed in on this device (for switching), with its latest tokens.
+      if (s) rememberSession(s)
+      sessionChanged(event, s)
+      setSession(s)
+    })
     return () => data.subscription.unsubscribe()
   }, [])
 
@@ -199,7 +206,7 @@ export function useAccountState(session: Session) {
         if (error) throw new Error(error.message || 'Couldn’t update password.')
       },
 
-      signOut: () => supabase.auth.signOut(),
+      signOut: () => signOutCurrent(),
     }
   }, [members, company, departments, me, isAdmin, isOwner, noCompany, hasPassword, loadError, session.user, userId, load])
 }

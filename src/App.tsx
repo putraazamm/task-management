@@ -25,6 +25,7 @@ import { SettingsPanel } from './components/Settings'
 import { Login, Splash } from './components/Login'
 import { WelcomeIntro, consumeIntroFlag, type Greeting } from './components/WelcomeIntro'
 import { supabase } from './lib/supabase'
+import { cancelAddingAccount, rememberProfile, setLabel, useAddingAccount, useSavedAccounts } from './lib/accounts'
 import { Cheer, ConfirmDone, fireConfetti, randomCheer, type CheerData } from './components/Celebrate'
 import { SelectionBar } from './components/SelectionBar'
 import type { Board as BoardData } from './types'
@@ -49,6 +50,8 @@ type Modal =
 export default function App() {
   const [appearance, saveAppearance] = useAppearance()
   const { session, loading } = useSession()
+  // "Add account" shows the sign-in screen while the current account stays signed in.
+  const adding = useAddingAccount()
   // Welcome intro after signing in (flag survives the Google redirect).
   const [intro, setIntro] = useState(consumeIntroFlag)
   const [boardReady, setBoardReady] = useState(false)
@@ -69,7 +72,7 @@ export default function App() {
     <MotionConfig reducedMotion="user">
       {loading ? (
         <Splash />
-      ) : session ? (
+      ) : session && !adding ? (
         <SignedIn
           key={session.user.id}
           session={session}
@@ -80,7 +83,11 @@ export default function App() {
           onGreeting={setGreeting}
         />
       ) : (
-        <Login onSigningIn={onSigningIn} />
+        <Login
+          onSigningIn={onSigningIn}
+          adding={session ? { email: adding?.email, onCancel: cancelAddingAccount } : undefined}
+          currentId={session?.user.id}
+        />
       )}
       <AnimatePresence>
         {intro && session && <WelcomeIntro key="intro" greeting={greeting} ready={boardReady} onDone={onIntroDone} />}
@@ -119,6 +126,19 @@ function SignedIn({
     if (name !== null) onGreeting({ name, firstTime: !welcomed })
     // `welcomed` flips during the intro; keep the first answer
   }, [name, onGreeting])
+  // Keep the account switcher's name, photo and label up to date.
+  const saved = useSavedAccounts().find((a) => a.id === session.user.id)
+  const myName = account.ready ? account.me.name : null
+  const myAvatar = account.ready ? account.me.avatar : undefined
+  useEffect(() => {
+    if (myName !== null) rememberProfile(session.user.id, myName, myAvatar)
+  }, [session.user.id, myName, myAvatar])
+  const metaLabel = (session.user.user_metadata?.account_label as string | undefined) || undefined
+  useEffect(() => {
+    // A label given while this account was in the background goes onto the account now.
+    if (saved && saved.label !== metaLabel) setLabel(session.user.id, saved.label, session.user.id)
+    // once per account load
+  }, [session.user.id])
   const blocked = account.noAccess || account.loadError
   useEffect(() => {
     if (blocked) onReady()
