@@ -94,6 +94,15 @@ export function Schedule({ board, range, mode, isPhone, direction, canEdit, memb
     // only when the period changes
   }, [rangeStart])
 
+  const hover = useHoverTip(member)
+  // Scrolling the timeline moves bars out from under the tooltip.
+  useEffect(() => {
+    const el = scroller.current
+    if (!el) return
+    el.addEventListener('scroll', hover.hide, { passive: true })
+    return () => el.removeEventListener('scroll', hover.hide)
+  }, [hover.hide])
+
   let rowIndex = 0
   return (
     <div className="flex min-h-0 flex-1 flex-col px-4 pb-[max(12px,env(safe-area-inset-bottom))] md:px-8 md:pb-6 lg:px-[6%]">
@@ -191,6 +200,8 @@ export function Schedule({ board, range, mode, isPhone, direction, canEdit, memb
                           tipBelow={i === 0}
                           onOpen={onOpen}
                           onReschedule={onReschedule}
+                          onHover={hover.show}
+                          onUnhover={hover.hide}
                         />
                       </div>
                     </div>
@@ -226,6 +237,7 @@ export function Schedule({ board, range, mode, isPhone, direction, canEdit, memb
           </motion.div>
         </AnimatePresence>
       </div>
+      <AssigneeTip tip={hover.tip} />
       {groups.unscheduled > 0 && (
         <p className="mt-2 px-1 pr-20 text-[12px] text-ink-3 md:pr-24">
           {plural(groups.unscheduled, 'task')} on this board {groups.unscheduled === 1 ? 'isn’t' : 'aren’t'} on the schedule. Open one and turn on “Show on schedule”.
@@ -248,6 +260,8 @@ function Bar({
   tipBelow,
   onOpen,
   onReschedule,
+  onHover,
+  onUnhover,
 }: {
   task: Task
   column: ColumnId
@@ -258,6 +272,9 @@ function Bar({
   tipBelow: boolean
   onOpen: (id: string) => void
   onReschedule: (id: string, startOn: string, endOn: string) => void
+  /** Show who it's assigned to; `x` is the pointer (null when focused by keyboard) */
+  onHover: (task: Task, bar: DOMRect, x: number | null) => void
+  onUnhover: () => void
 }) {
   const startOn = task.startOn!
   const endOn = task.endOn!
@@ -321,6 +338,7 @@ function Bar({
   const begin = (kind: DragKind) => (e: React.PointerEvent) => {
     if (e.button !== 0) return
     e.stopPropagation()
+    onUnhover()
     // Grabbed mid-flight: start from where it is on screen, not where it was heading.
     x.stop()
     w.stop()
@@ -475,8 +493,11 @@ function Bar({
         type="button"
         aria-label={label}
         aria-roledescription={editable ? 'Scheduled task. Arrow keys move it, Shift changes the end' : 'Scheduled task'}
-        title={editable ? undefined : 'Only the person who assigned this task can change its dates'}
         onPointerDown={begin('move')}
+        onPointerEnter={(e) => e.pointerType !== 'touch' && !drag.current && onHover(task, e.currentTarget.getBoundingClientRect(), e.clientX)}
+        onPointerLeave={onUnhover}
+        onFocus={(e) => e.currentTarget.matches(':focus-visible') && onHover(task, e.currentTarget.getBoundingClientRect(), null)}
+        onBlur={onUnhover}
         onClick={(e) => e.detail === 0 && onOpen(task.id)}
         onKeyDown={nudge}
         className={clsx(
@@ -575,6 +596,105 @@ function DragTip({
           )}
         >
           {formatSpan(span.start, span.end)} · {plural(spanDays(span.start, span.end), 'day')}
+        </motion.div>
+      )}
+    </AnimatePresence>,
+    document.body,
+  )
+}
+
+// ---------- Hover tooltip: who the task is assigned to ----------
+
+interface Tip {
+  task: Task
+  assignee?: Member
+  assigner?: Member
+  /** Point the tooltip hangs from (viewport px) */
+  x: number
+  y: number
+  below: boolean
+}
+
+/** Waits a moment before showing (like macOS); once one is up, the next bar shows straight away. */
+function useHoverTip(member: (id: string) => Member | undefined) {
+  const [tip, setTip] = useState<Tip | null>(null)
+  const timer = useRef<number | undefined>(undefined)
+  const lastShown = useRef(0)
+  const memberRef = useRef(member)
+  memberRef.current = member
+
+  const api = useMemo(
+    () => ({
+      show(task: Task, bar: DOMRect, x: number | null) {
+        window.clearTimeout(timer.current)
+        // Point at the pointer along the bar (or its middle for keyboard focus), above it if there's room.
+        const px = Math.min(bar.right - 12, Math.max(bar.left + 12, x ?? bar.left + bar.width / 2))
+        const below = bar.top < 120
+        const next: Tip = {
+          task,
+          assignee: memberRef.current(task.assigneeId),
+          assigner: task.assignerId !== task.assigneeId ? memberRef.current(task.assignerId) : undefined,
+          x: Math.min(innerWidth - 120, Math.max(120, px)),
+          y: below ? bar.bottom + 10 : bar.top - 10,
+          below,
+        }
+        const warm = performance.now() - lastShown.current < 500
+        timer.current = window.setTimeout(() => setTip(next), warm ? 0 : 380)
+      },
+      hide() {
+        window.clearTimeout(timer.current)
+        setTip((prev) => {
+          if (prev) lastShown.current = performance.now()
+          return null
+        })
+      },
+    }),
+    [],
+  )
+  useEffect(() => () => window.clearTimeout(timer.current), [])
+  return { tip, ...api }
+}
+
+/** Bouncy ease-out: overshoots a touch, then settles. */
+const POP = [0.34, 1.56, 0.64, 1] as const
+
+function AssigneeTip({ tip }: { tip: Tip | null }) {
+  const member = tip?.assignee
+  return createPortal(
+    <AnimatePresence>
+      {tip && (
+        <motion.div
+          key="assignee-tip"
+          role="tooltip"
+          initial={{ opacity: 0, scale: 0.6, y: tip.below ? -6 : 6, left: tip.x, top: tip.y }}
+          animate={{ opacity: 1, scale: 1, y: 0, left: tip.x, top: tip.y }}
+          exit={{ opacity: 0, scale: 0.85, transition: { duration: 0.12, ease: 'easeIn' } }}
+          transition={{
+            default: { duration: 0.34, ease: POP },
+            opacity: { duration: 0.14, ease: 'easeOut' },
+            // Sliding to the next bar: a soft spring, so it glides rather than jumps.
+            left: { type: 'spring', bounce: 0.25, duration: 0.35 },
+            top: { type: 'spring', bounce: 0.25, duration: 0.35 },
+          }}
+          style={{ transformOrigin: tip.below ? 'top center' : 'bottom center' }}
+          className={clsx('pointer-events-none fixed z-[85] -translate-x-1/2', !tip.below && '-translate-y-full')}
+        >
+          <div className="relative flex items-center gap-2.5 rounded-2xl bg-[var(--sheet)] py-2 pr-3.5 pl-2 shadow-[var(--shadow-lift)] backdrop-blur-2xl">
+            <Avatar member={member} size={28} />
+            <div className="min-w-0">
+              <p className="text-[10px] font-medium tracking-[0.06em] text-ink-3 uppercase">Assigned to</p>
+              <p className="max-w-[200px] truncate text-[14px] leading-tight font-medium text-ink">{member?.name ?? 'Former teammate'}</p>
+              {tip.assigner && <p className="max-w-[200px] truncate text-[12px] leading-tight text-ink-2">by {tip.assigner.name}</p>}
+            </div>
+            {/* the little point toward the bar */}
+            <span
+              aria-hidden
+              className={clsx(
+                'absolute left-1/2 size-2.5 -translate-x-1/2 rotate-45 rounded-[2px] bg-[var(--sheet)]',
+                tip.below ? '-top-1' : '-bottom-1',
+              )}
+            />
+          </div>
         </motion.div>
       )}
     </AnimatePresence>,
