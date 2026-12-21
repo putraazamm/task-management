@@ -36,12 +36,20 @@ const ACCOUNTS_STEP: TourStep = {
   body: 'Have a personal and a work account? Add both here, label them, and switch with one tap. No password each time.',
 }
 
+const SCHEDULE_STEP: TourStep = {
+  id: 'screen',
+  target: ['[data-tour="screen"]'],
+  title: 'Board or schedule',
+  body: 'Switch to Schedule to see tasks on a timeline. Drag a bar to move it, or drag its ends to change the dates. Turn on “Show on schedule” in a task to add it.',
+}
+
 const BOARD: TourDef = {
   id: 'board',
   place: 'board',
   steps: (c) => [
     { id: 'hello', title: 'Quick tour', body: `Hi ${c.name}! Let me show you around Taskie. It takes about a minute.` },
     { id: 'department', target: ['[data-tour="department"]'], title: 'Departments', body: 'Switch between your company’s departments. Each one has its own board.' },
+    SCHEDULE_STEP,
     { id: 'people', target: ['[data-tour="people"]'], title: 'Whose board', body: 'See everyone’s tasks, just yours, or one teammate’s. Other people’s boards are view-only.' },
     { id: 'timeframe', target: ['[data-tour="timeframe"]'], title: 'Day, Week, Month', body: 'How much time the board shows. Unfinished tasks carry over into the next day, week or month.' },
     { id: 'date', target: ['[data-tour="date"]'], title: 'Pick a date', body: 'Tap the date to choose from a calendar. The arrows on each side step back and forward.' },
@@ -130,8 +138,16 @@ const ACCOUNTS: TourDef = {
   steps: () => [{ ...ACCOUNTS_STEP, title: 'New: more than one account' }],
 }
 
+/** Dec 2026: the schedule (Gantt) view */
+const SCHEDULE: TourDef = {
+  id: 'schedule',
+  place: 'board',
+  partOf: 'board',
+  steps: () => [{ ...SCHEDULE_STEP, title: 'New: the schedule' }],
+}
+
 /** Short "what's new" tours go here, each with `partOf`. */
-export const TOURS: TourDef[] = [BOARD, SETTINGS, ACCOUNTS]
+export const TOURS: TourDef[] = [BOARD, SETTINGS, ACCOUNTS, SCHEDULE]
 
 export const fullTour = (place: TourPlace) => TOURS.find((t) => t.place === place && !t.partOf)!
 

@@ -28,8 +28,12 @@ import { supabase } from './lib/supabase'
 import { cancelAddingAccount, rememberProfile, setLabel, useAddingAccount, useSavedAccounts } from './lib/accounts'
 import { Cheer, ConfirmDone, fireConfetti, randomCheer, type CheerData } from './components/Celebrate'
 import { SelectionBar } from './components/SelectionBar'
+import { Schedule } from './components/Schedule'
+import { toYmd } from './lib/dates'
 import type { Board as BoardData } from './types'
 import type { Session } from '@supabase/supabase-js'
+
+type Screen = 'board' | 'schedule'
 
 const PRIORITY_RANK: Record<Priority, number> = { high: 0, medium: 1, low: 2 }
 const dueTime = (t: Task) => (t.dueAt ? new Date(t.dueAt).getTime() : Infinity)
@@ -40,7 +44,7 @@ const comparators: Record<SortMode, (a: Task, b: Task) => number> = {
 }
 
 type Modal =
-  | { kind: 'create'; id: string }
+  | { kind: 'create'; id: string; scheduleFrom?: string }
   | { kind: 'settings' }
   | { kind: 'view'; id: string }
   | { kind: 'edit'; id: string }
@@ -214,6 +218,15 @@ function BoardApp({
   const scrollToColumnRef = useRef<((id: ColumnId) => void) | null>(null)
   const isPhone = useMediaQuery('(max-width: 767px)')
 
+  // ----- Board or schedule (remembered on this device) -----
+  const [screen, setScreenState] = useState<Screen>(() => {
+    try {
+      return localStorage.getItem('taskie.screen') === 'schedule' ? 'schedule' : 'board'
+    } catch {
+      return 'board'
+    }
+  })
+
   // ----- Time frame -----
   const [viewMode, setViewMode] = useState<ViewMode>('week')
   const [anchor, setAnchor] = useState(() => new Date())
@@ -234,6 +247,30 @@ function BoardApp({
     setDirection(d < range.start ? -1 : 1)
     setAnchor(d)
   }
+  const setScreen = (next: Screen) => {
+    setScreenState(next)
+    try {
+      localStorage.setItem('taskie.screen', next)
+    } catch {
+      /* not remembered */
+    }
+    // A one-day schedule isn't useful: show the week around it.
+    if (next === 'schedule' && viewMode === 'day') setViewMode('week')
+    if (next === 'schedule') setSelected((prev) => (prev.size ? new Set() : prev))
+  }
+  /** New task: from the schedule it starts on the schedule, today (or the first day shown). */
+  const newTask = () =>
+    setModal({
+      kind: 'create',
+      id: crypto.randomUUID(),
+      scheduleFrom: screen === 'schedule' ? (isCurrent || viewMode === 'day' ? toYmd(new Date()) : toYmd(range.start)) : undefined,
+    })
+  const reschedule = (id: string, startOn: string, endOn: string) =>
+    setBoard((prev) => {
+      const found = locate(prev, id)
+      return found ? upsertTask(prev, { ...found.task, startOn, endOn }, found.column) : prev
+    })
+
   /** If a task is due after the period on screen, jump there so it doesn't vanish. */
   const reveal = (dueAt?: string) => {
     if (dueAt && new Date(dueAt).getTime() >= range.end.getTime()) {
@@ -273,14 +310,19 @@ function BoardApp({
     if (!views.some((v) => v.id === view)) setView('me')
   }, [views, view])
 
+  // This department and person, every period (the schedule shows its own dates).
+  const personBoard = useMemo(
+    () => filterByPerson(filterByDepartment(board, department), view, account.me.id),
+    [board, department, view, account.me.id],
+  )
   const visible = useMemo(
     () =>
       filterBoard(
-        filterByPerson(filterByDepartment(board, department), view, account.me.id),
+        personBoard,
         range,
         new Set([...(draggingId ? [draggingId] : []), ...(pendingDone?.taskIds ?? [])]),
       ),
-    [board, department, view, account.me.id, range, draggingId, pendingDone],
+    [personBoard, range, draggingId, pendingDone],
   )
   // Cards that leave the screen (other board, period or department; deleted) stop being selected.
   // Not mid-drag: the cards riding along are briefly off the board then.
@@ -475,9 +517,12 @@ function BoardApp({
   shortcutRef.current = (e) => {
     if (modal || tour || pendingDone || draggingId || ownerOpen || ignoreShortcut(e)) return
     const k = e.key.length === 1 ? e.key.toLowerCase() : e.key
-    if (k === 'n') setModal({ kind: 'create', id: crypto.randomUUID() })
-    else if (k === 't') goToday(viewMode)
+    if (k === 'n') newTask()
+    else if (k === 't') goToday(screen === 'schedule' && viewMode === 'day' ? 'week' : viewMode)
+    else if (k === 'b') setScreen('board')
+    else if (k === 's') setScreen('schedule')
     else if (k === 'd' || k === 'w' || k === 'm') {
+      if (k === 'd' && screen === 'schedule') return
       setDirection(0)
       setViewMode(k === 'd' ? 'day' : k === 'w' ? 'week' : 'month')
     } else if (k === 'ArrowLeft' || k === 'ArrowRight') shift(k === 'ArrowLeft' ? -1 : 1)
@@ -519,22 +564,39 @@ function BoardApp({
             views={views}
             view={view}
             onView={setView}
+            screen={screen}
+            onScreen={setScreen}
           />
-          <Board
-            board={board}
-            visible={visible}
-            setBoard={setBoard}
-            onDraggingChange={setDraggingId}
-            onMovedToDone={(taskIds, before) => setPendingDone({ taskIds, before })}
-            scrollToColumnRef={scrollToColumnRef}
-          />
+          {screen === 'board' ? (
+            <Board
+              board={board}
+              visible={visible}
+              setBoard={setBoard}
+              onDraggingChange={setDraggingId}
+              onMovedToDone={(taskIds, before) => setPendingDone({ taskIds, before })}
+              scrollToColumnRef={scrollToColumnRef}
+            />
+          ) : (
+            <Schedule
+              board={personBoard}
+              range={range}
+              mode={viewMode}
+              isPhone={isPhone}
+              direction={direction}
+              canEdit={account.canEditTask}
+              member={account.member}
+              onOpen={openTask}
+              onReschedule={reschedule}
+              onNew={(startOn) => setModal({ kind: 'create', id: crypto.randomUUID(), scheduleFrom: startOn })}
+            />
+          )}
         </div>
 
         <motion.button
           type="button"
           aria-label="New task"
           data-tour="new"
-          onClick={() => setModal({ kind: 'create', id: crypto.randomUUID() })}
+          onClick={newTask}
           initial={{ scale: 0, opacity: 0 }}
           // Out of the way while the selection bar is up
           animate={{ scale: selected.size ? 0 : 1, opacity: selected.size ? 0 : draggingId ? 0.3 : 1 }}
@@ -558,6 +620,7 @@ function BoardApp({
               departmentId={department}
               parentOptions={parentOptions()}
               taskId={modal.id}
+              scheduleFrom={modal.scheduleFrom}
               onSubmit={(draft, column) => createTask(modal.id, draft, column)}
               onCancel={closeModal}
             />
