@@ -447,8 +447,6 @@ function BoardApp({
     setModal(null)
   }
 
-  const parentOptions = (selfId?: string) =>
-    allTasks(board).filter((t) => t.id !== selfId && !t.parentId)
 
   const formProps = {
     knownTags,
@@ -605,7 +603,6 @@ function BoardApp({
               initialColumn="backlog"
               defaultAssigneeId={account.isAdmin && view !== 'all' && view !== 'me' ? view : account.me.id}
               departmentId={department}
-              parentOptions={parentOptions()}
               taskId={modal.id}
               scheduleFrom={modal.scheduleFrom}
               onSubmit={(draft, column) => createTask(modal.id, draft, column)}
@@ -645,7 +642,6 @@ function BoardApp({
                   taskId={taskModal.id}
                   initial={current.task}
                   initialColumn={current.column}
-                  parentOptions={parentOptions(taskModal.id)}
                   onSubmit={(draft, column) => saveTask(taskModal.id, draft, column)}
                   onCancel={() => setModal({ kind: 'view', id: taskModal.id })}
                 />

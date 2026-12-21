@@ -26,8 +26,6 @@ interface Props {
   defaultAssigneeId?: string
   /** Department board a new task goes on */
   departmentId?: string
-  /** Tasks that can be chosen as a parent */
-  parentOptions: Task[]
   onSubmit: (draft: TaskDraft, column: ColumnId) => void
   onCancel: () => void
   onClose: () => void
@@ -58,7 +56,6 @@ export function TaskForm({
   defaultAssigneeId,
   departmentId: boardDepartmentId,
   knownTags,
-  parentOptions,
   onSubmit,
   onCancel,
   onClose,
@@ -100,7 +97,6 @@ export function TaskForm({
   const changeDuration = (n: number) => setEndOn(addDaysYmd(startOn, Math.max(1, n) - 1))
   const [priority, setPriority] = useState<Priority>(initial?.priority ?? 'medium')
   const [column, setColumn] = useState<ColumnId>(initialColumn)
-  const [parentId, setParentId] = useState(initial?.parentId ?? '')
   const [tags, setTags] = useState<Tag[]>(initial?.tags ?? [])
   const [tagDraft, setTagDraft] = useState('')
   const [files, setFiles] = useState<PendingFile[]>(
@@ -199,7 +195,8 @@ export function TaskForm({
         endOn: scheduled ? endOn : undefined,
         priority,
         tags,
-        parentId: parentId || undefined,
+        // Subtasks can't be set here any more; an existing link is kept.
+        parentId: initial?.parentId,
         attachments: files.map((f) => f.meta),
         createdAt: initial?.createdAt ?? new Date().toISOString(),
         departmentId,
@@ -265,7 +262,7 @@ export function TaskForm({
           )}
         </Field>
 
-        <Field label="Due Date">
+        <Field label="Due Date" className="md:col-span-2">
           {(id) => (
             <div className="flex items-center gap-2">
               <span id={id} className="min-w-0 flex-1">
@@ -279,7 +276,7 @@ export function TaskForm({
                     value={dueTime}
                     step={900}
                     onChange={(e) => setDueTime(e.target.value)}
-                    className="w-[5.5rem] shrink-0 bg-transparent text-right text-[15px] text-ink-2 tabular-nums outline-none"
+                    className="w-[7.5rem] shrink-0 border-l border-[var(--line)] bg-transparent pl-3 text-[15px] text-ink-2 tabular-nums outline-none"
                   />
                   <button
                     type="button"
@@ -310,7 +307,7 @@ export function TaskForm({
           )}
         </Field>
 
-        <Field label="Status" chevron>
+        <Field label="Status" chevron className={isAdmin && departments.length > 1 ? undefined : 'md:col-span-2'}>
           {(id) => (
             <select id={id} value={column} onChange={(e) => setColumn(e.target.value as ColumnId)} className={selectCls}>
               {COLUMNS.map((c) => (
@@ -340,24 +337,6 @@ export function TaskForm({
             )}
           </Field>
         )}
-
-        <Field label="Subtask of" className={isAdmin && departments.length > 1 ? undefined : 'md:col-span-2'} chevron>
-          {(id) => (
-            <select
-              id={id}
-              value={parentId}
-              onChange={(e) => setParentId(e.target.value)}
-              className={clsx(selectCls, 'truncate', !parentId && 'text-ink-3')}
-            >
-              <option value="">None</option>
-              {parentOptions.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.title}
-                </option>
-              ))}
-            </select>
-          )}
-        </Field>
 
         <div data-tour="form-schedule" className="rounded-xl bg-field shadow-[0_0_0_1px_var(--line)] md:col-span-3">
           <label className="flex min-h-12 cursor-pointer items-center gap-3 px-3 py-2">
