@@ -50,10 +50,17 @@ interface Props {
 const dropAnimation: DropAnimation = {
   duration: 260,
   easing: 'cubic-bezier(0.2, 0.9, 0.3, 1)',
-  sideEffects({ dragOverlay }) {
+  sideEffects({ active, dragOverlay }) {
     // Let the lifted card settle (scale/tilt/shadow back to rest) while it flies home.
     dragOverlay.node.querySelector<HTMLElement>('.lift')?.setAttribute('data-dropping', '')
-    return () => {}
+    // Keep the real card hidden until the flying copy lands on it, then swap in one frame.
+    // (Otherwise both show for a moment: the card fading in while the copy is still arriving.)
+    const node = active.node
+    const prev = node.style.opacity
+    node.style.opacity = '0'
+    return () => {
+      node.style.opacity = prev
+    }
   },
 }
 
