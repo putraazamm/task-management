@@ -26,11 +26,10 @@ import { Login, Splash } from './components/Login'
 import { WelcomeIntro, consumeIntroFlag, type Greeting } from './components/WelcomeIntro'
 import { supabase } from './lib/supabase'
 import { cancelAddingAccount, rememberProfile, setLabel, useAddingAccount, useSavedAccounts } from './lib/accounts'
-import { Cheer, ConfirmDone, fireConfetti, randomCheer, type CheerData } from './components/Celebrate'
+import { Cheer, fireConfetti, randomCheer, type CheerData } from './components/Celebrate'
 import { SelectionBar } from './components/SelectionBar'
 import { Schedule } from './components/Schedule'
 import { toYmd } from './lib/dates'
-import type { Board as BoardData } from './types'
 import type { Session } from '@supabase/supabase-js'
 
 type Screen = 'board' | 'schedule'
@@ -196,8 +195,6 @@ function BoardApp({
   onReady: () => void
 }) {
   const [draggingId, setDraggingId] = useState<string | null>(null)
-  /** Card dropped into Done, waiting for "Are you sure?" — saving stays paused meanwhile. */
-  const [pendingDone, setPendingDone] = useState<{ taskIds: string[]; before: BoardData } | null>(null)
   const [cheer, setCheer] = useState<CheerData | null>(null)
   // ----- Selecting several cards -----
   const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set())
@@ -209,7 +206,7 @@ function BoardApp({
     })
   }, [])
   const clearSelection = useCallback(() => setSelected((prev) => (prev.size ? new Set() : prev)), [])
-  const { board, setBoard, loaded } = useBoard(draggingId !== null || pendingDone !== null)
+  const { board, setBoard, loaded } = useBoard(draggingId !== null)
   useEffect(() => {
     if (loaded) onReady()
   }, [loaded, onReady])
@@ -320,21 +317,21 @@ function BoardApp({
       filterBoard(
         personBoard,
         range,
-        new Set([...(draggingId ? [draggingId] : []), ...(pendingDone?.taskIds ?? [])]),
+        new Set(draggingId ? [draggingId] : []),
       ),
-    [personBoard, range, draggingId, pendingDone],
+    [personBoard, range, draggingId],
   )
   // Cards that leave the screen (other board, period or department; deleted) stop being selected.
   // Not mid-drag: the cards riding along are briefly off the board then.
   useEffect(() => {
-    if (draggingId || pendingDone) return
+    if (draggingId) return
     setSelected((prev) => {
       if (!prev.size) return prev
       const shown = new Set(COLUMNS.flatMap((c) => visible[c.id].map((t) => t.id)))
       const next = new Set([...prev].filter((id) => shown.has(id)))
       return next.size === prev.size ? prev : next
     })
-  }, [visible, draggingId, pendingDone])
+  }, [visible, draggingId])
 
   /** "Move to" from the selection bar */
   const moveSelected = (to: ColumnId) => {
@@ -347,7 +344,7 @@ function BoardApp({
       return found ? upsertTask(b, found.task, to) : b
     }, prev))
     clearSelection()
-    if (to === 'done') setPendingDone({ taskIds: moving, before: board })
+    if (to === 'done') celebrateDone(moving)
     else toast(`Moved ${moving.length} ${moving.length === 1 ? 'task' : 'tasks'} to ${COLUMNS.find((c) => c.id === to)?.title}`)
     scrollToColumnRef.current?.(to)
   }
@@ -384,11 +381,11 @@ function BoardApp({
   )
   // Esc clears the selection (when no window or alert is open).
   useEffect(() => {
-    if (!selected.size || modal || pendingDone) return
+    if (!selected.size || modal) return
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && !draggingId && clearSelection()
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [selected, modal, pendingDone, draggingId, clearSelection])
+  }, [selected, modal, draggingId, clearSelection])
 
   // Deep link (?task=…&file=…) from "Copy link": open that task and preview the file.
   const [linkedPreview, setLinkedPreview] = useState<string | undefined>()
@@ -458,24 +455,14 @@ function BoardApp({
     onClose: closeModal,
   }
 
-  const pendingTitle = pendingDone
-    ? pendingDone.taskIds.length > 1
-      ? `these ${pendingDone.taskIds.length} tasks`
-      : `“${locate(board, pendingDone.taskIds[0])?.task.title ?? 'this task'}”`
-    : null
-  const confirmDone = useCallback(() => {
-    if (!pendingDone) return
-    const n = pendingDone.taskIds.length
-    const detail = n > 1 ? `${n} tasks are done` : `“${locate(board, pendingDone.taskIds[0])?.task.title ?? 'Task'}” is done`
-    setPendingDone(null) // resumes saving
+  /** Tasks just dropped into Done: confetti and a cheer, straight away. */
+  const celebrateDone = (taskIds: string[]) => {
+    if (!taskIds.length) return
+    const n = taskIds.length
+    const detail = n > 1 ? `${n} tasks are done` : `“${locate(board, taskIds[0])?.task.title ?? 'Task'}” is done`
     fireConfetti()
     setCheer({ id: Date.now(), text: randomCheer(), detail })
-  }, [pendingDone, board])
-  const cancelDone = useCallback(() => {
-    if (!pendingDone) return
-    setBoard(pendingDone.before) // back exactly where it was; nothing was saved
-    setPendingDone(null)
-  }, [pendingDone, setBoard])
+  }
   const clearCheer = useCallback(() => setCheer(null), [])
 
   // ----- Tutorials (see lib/tours.ts) -----
@@ -484,12 +471,12 @@ function BoardApp({
   const tourPlace: TourPlace | null = modal?.kind === 'settings' ? 'settings' : modal || ownerOpen ? null : 'board'
   useEffect(() => {
     // Plays by itself the first time someone reaches a screen, once nothing else is going on.
-    if (tour || introPlaying || !loaded || !tourPlace || pendingDone || draggingId) return
+    if (tour || introPlaying || !loaded || !tourPlace || draggingId) return
     const due = dueTour(tourPlace, seenRef.current)
     if (!due) return
     const t = setTimeout(() => setTour(due), tourPlace === 'settings' ? 550 : 700)
     return () => clearTimeout(t)
-  }, [tour, introPlaying, loaded, tourPlace, pendingDone, draggingId])
+  }, [tour, introPlaying, loaded, tourPlace, draggingId])
   const finishTour = useCallback((_completed: boolean, visited: string[]) => {
     setTour(null)
     const seen = seenRef.current
@@ -515,7 +502,7 @@ function BoardApp({
   // ----- Keyboard shortcuts (listed in Settings) -----
   const shortcutRef = useRef<(e: KeyboardEvent) => void>(() => {})
   shortcutRef.current = (e) => {
-    if (modal || tour || pendingDone || draggingId || ownerOpen || ignoreShortcut(e)) return
+    if (modal || tour || draggingId || ownerOpen || ignoreShortcut(e)) return
     const k = e.key.length === 1 ? e.key.toLowerCase() : e.key
     if (k === 'n') newTask()
     else if (k === 't') goToday(screen === 'schedule' && viewMode === 'day' ? 'week' : viewMode)
@@ -573,7 +560,7 @@ function BoardApp({
               visible={visible}
               setBoard={setBoard}
               onDraggingChange={setDraggingId}
-              onMovedToDone={(taskIds, before) => setPendingDone({ taskIds, before })}
+              onMovedToDone={celebrateDone}
               scrollToColumnRef={scrollToColumnRef}
             />
           ) : (
@@ -670,7 +657,6 @@ function BoardApp({
           {ownerOpen && <OwnerDashboard key="owner" onClose={() => setOwnerOpen(false)} />}
         </AnimatePresence>
         <SelectionBar count={selected.size} disabled={selectedColumns} onMove={moveSelected} onClear={clearSelection} />
-        <ConfirmDone title={pendingTitle} onConfirm={confirmDone} onCancel={cancelDone} />
         <Cheer cheer={cheer} onDone={clearCheer} />
         <AnimatePresence>
           {tour && <Tour key={tour.id} steps={tourSteps} onPlace={showPlace} onFinish={finishTour} />}

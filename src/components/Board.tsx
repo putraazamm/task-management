@@ -43,8 +43,8 @@ interface Props {
   onDraggingChange: (activeId: string | null) => void
   /** Imperative handle so the app can bring a column into view (e.g. after creating a task). */
   scrollToColumnRef: React.RefObject<((id: ColumnId) => void) | null>
-  /** Card(s) dropped into Done from another column; `before` is the board as it was before the drag. */
-  onMovedToDone?: (taskIds: string[], before: BoardData) => void
+  /** Card(s) dropped into Done from another column (time to celebrate) */
+  onMovedToDone?: (taskIds: string[]) => void
 }
 
 const dropAnimation: DropAnimation = {
@@ -270,12 +270,11 @@ export function Board({ board, visible, setBoard, onDraggingChange, scrollToColu
         return { ...prev, [col]: items }
       })
     }
-    // Entered Done from another column → let the app ask "Are you sure?" before saving.
-    // Called before finish() so saving stays paused without a gap.
+    // Entered Done from another column → celebrate (cards already in Done don't count).
     const before = snapshotRef.current
     if (col === 'done' && before) {
       const ids = [String(active.id), ...group.map((g) => g.task.id)].filter((id) => findColumn(before, id) !== 'done')
-      if (ids.length) onMovedToDone?.(ids, before)
+      if (ids.length) onMovedToDone?.(ids)
     }
     if (group.length) clearSelection()
     finish()

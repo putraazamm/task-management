@@ -58,7 +58,7 @@ const BOARD: TourDef = {
     { id: 'columns', target: ['[data-tour="column-tabs"]', '[data-column="todo"] > header'], title: 'Columns', body: 'Tasks travel left to right: Backlog → To Do → In Progress → Review → Done.' },
     { id: 'card', target: ['[data-task-id]'], title: 'Tasks', body: 'Drag a card to another column (on a phone, press and hold first). Tap it to see all its details.' },
     { id: 'select', target: ['[data-task-id] [role="checkbox"]'], title: 'Move several at once', body: 'Tick this circle, or Shift + click cards, to select a few and move them together.' },
-    { id: 'done', target: ['[data-tab="done"]', '[data-column="done"] > header'], title: 'Done!', body: 'Finished a task? Drop it in Done. We’ll double-check with you, then celebrate.' },
+    { id: 'done', target: ['[data-tab="done"]', '[data-column="done"] > header'], title: 'Done!', body: 'Finished a task? Drop it in Done and we’ll celebrate with you.' },
     { id: 'new', target: ['[data-tour="new"]'], title: 'New task', body: 'Create a task here, or just press N on your keyboard.' },
     {
       id: 'settings',
