@@ -669,9 +669,24 @@ export function NoteCanvas({
     if (g?.kind === 'move' && g.moved) apply(g.snapshot)
   }
 
+  /**
+   * What's really under the pointer. The canvas captures the pointer while you press (so drags keep
+   * tracking), which makes the browser report clicks on the canvas itself rather than the item.
+   */
+  const hitAt = (x: number, y: number) => {
+    for (const el of document.elementsFromPoint(x, y)) {
+      if (el.closest('[data-canvas-ui]')) return { ui: true as const }
+      const item = el.closest<HTMLElement>('[data-item-id]')
+      if (item) return { itemId: item.dataset.itemId!, cell: el.closest<HTMLElement>('[data-cell]')?.dataset.cell }
+    }
+    return {}
+  }
+
   const onDoubleClick = (e: React.MouseEvent) => {
-    if (!canEdit || (e.target as HTMLElement).closest('[data-canvas-ui]')) return
-    const itemId = (e.target as HTMLElement).closest<HTMLElement>('[data-item-id]')?.dataset.itemId
+    if (!canEdit) return
+    const hit = hitAt(e.clientX, e.clientY)
+    if ('ui' in hit) return
+    const itemId = hit.itemId
     if (itemId) {
       const it = itemsRef.current[itemId]
       if (!it) return
@@ -679,7 +694,7 @@ export function NoteCanvas({
         setSelected([itemId])
         setEditing(itemId)
       } else if (it.kind === 'table') {
-        const c = (e.target as HTMLElement).closest<HTMLElement>('[data-cell]')?.dataset.cell?.split(',').map(Number)
+        const c = hit.cell?.split(',').map(Number)
         setSelected([itemId])
         setEditing(itemId)
         setCell(c ? [c[0], c[1]] : [0, 0])
@@ -982,8 +997,16 @@ export function NoteCanvas({
                     readOnly={!canEdit}
                     cell={editing === it.id ? cell : null}
                     onCell={(c) => {
+                      if (!c) {
+                        setCell(null)
+                        endEdit(it.id)
+                        return
+                      }
+                      // Picking a cell (double-click, or a click while editing) puts the table back in editing.
+                      if (!canEdit) return
+                      setSelected([it.id])
+                      setEditing(it.id)
                       setCell(c)
-                      if (!c) endEdit(it.id)
                     }}
                     onText={(text) => update(it.id, (i) => ({ data: { ...i.data, text } }), false)}
                     onRows={(rows) => update(it.id, (i) => ({ data: { ...i.data, rows } }), false)}

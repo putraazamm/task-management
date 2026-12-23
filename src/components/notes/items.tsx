@@ -323,6 +323,14 @@ function TableItem({ item, editing, readOnly, cell, onCell, onRows, onMeasure }:
                   e.stopPropagation()
                   onCell([r, c])
                 }}
+                onPointerDown={(e) => {
+                  // Already editing this table: a single click moves to that cell.
+                  if (!editing || readOnly || active) return
+                  e.stopPropagation()
+                  // Keep the browser from moving focus to the page; the new cell's box takes it.
+                  e.preventDefault()
+                  onCell([r, c])
+                }}
                 className={clsx(
                   'min-h-9 border-[var(--line)] px-2.5 py-2 text-[14px] leading-snug',
                   c > 0 && 'border-l',
