@@ -7,6 +7,8 @@ import { CloseButton } from './Sheet'
 import { useAccount } from '../lib/account'
 import { hostOf, normalizeUrl } from '../lib/links'
 import { LinkIcon, PRIORITY_COLOR, PaperclipIcon, TagChip } from './TaskCard'
+import { DateField } from './DatePicker'
+import { addDaysYmd, formatSpan, plural, spanDays, toYmd } from '../lib/dates'
 
 const TAG_COLORS: TagColor[] = ['yellow', 'cyan', 'pink', 'green', 'purple', 'orange']
 const MAX_FILE_BYTES = 20 * 1024 * 1024
@@ -24,20 +26,22 @@ interface Props {
   defaultAssigneeId?: string
   /** Department board a new task goes on */
   departmentId?: string
-  /** Tasks that can be chosen as a parent */
-  parentOptions: Task[]
   onSubmit: (draft: TaskDraft, column: ColumnId) => void
   onCancel: () => void
   onClose: () => void
+  /** New task from the schedule: starts on the schedule, from this day */
+  scheduleFrom?: string
 }
 
 const pad = (n: number) => String(n).padStart(2, '0')
-/** ISO → value for <input type="datetime-local"> in local time */
-const toLocalInput = (iso?: string) => {
-  if (!iso) return ''
+/** ISO → local time "HH:MM" */
+const toTime = (iso?: string) => {
+  if (!iso) return '17:00'
   const d = new Date(iso)
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}`
 }
+/** A date with no time chosen is due at 5 pm. */
+const DEFAULT_DUE_TIME = '17:00'
 
 interface PendingFile {
   meta: Attachment
@@ -52,10 +56,10 @@ export function TaskForm({
   defaultAssigneeId,
   departmentId: boardDepartmentId,
   knownTags,
-  parentOptions,
   onSubmit,
   onCancel,
   onClose,
+  scheduleFrom,
 }: Props) {
   const [title, setTitle] = useState(initial?.title ?? '')
   const [description, setDescription] = useState(initial?.description ?? '')
@@ -68,10 +72,31 @@ export function TaskForm({
   const assignable = isAdmin
     ? members.filter((m) => m.departmentId === departmentId || m.role === 'admin' || m.id === assigneeId)
     : members.filter((m) => m.id === me.id)
-  const [due, setDue] = useState(toLocalInput(initial?.dueAt))
+  const [dueDay, setDueDay] = useState(initial?.dueAt ? toYmd(new Date(initial.dueAt)) : '')
+  const [dueTime, setDueTime] = useState(toTime(initial?.dueAt))
+  const due = dueDay ? `${dueDay}T${dueTime || DEFAULT_DUE_TIME}` : ''
+  // ----- Schedule (Gantt) -----
+  const today = toYmd(new Date())
+  const [scheduled, setScheduled] = useState(!!(initial?.startOn && initial?.endOn) || !!scheduleFrom)
+  const [startOn, setStartOn] = useState(initial?.startOn ?? scheduleFrom ?? today)
+  const [endOn, setEndOn] = useState(initial?.endOn ?? addDaysYmd(scheduleFrom ?? today, 2))
+  const days = spanDays(startOn, endOn)
+  const turnOnSchedule = (on: boolean) => {
+    setScheduled(on)
+    if (!on || initial?.startOn) return
+    // First time on: start today; end on the due day when there is one, otherwise in 3 days.
+    const start = scheduleFrom ?? today
+    setStartOn(start)
+    setEndOn(dueDay && dueDay >= start ? dueDay : addDaysYmd(start, 2))
+  }
+  /** Moving the start keeps the length; the end can't go before the start. */
+  const changeStart = (v: string) => {
+    setStartOn(v)
+    setEndOn(addDaysYmd(v, days - 1))
+  }
+  const changeDuration = (n: number) => setEndOn(addDaysYmd(startOn, Math.max(1, n) - 1))
   const [priority, setPriority] = useState<Priority>(initial?.priority ?? 'medium')
   const [column, setColumn] = useState<ColumnId>(initialColumn)
-  const [parentId, setParentId] = useState(initial?.parentId ?? '')
   const [tags, setTags] = useState<Tag[]>(initial?.tags ?? [])
   const [tagDraft, setTagDraft] = useState('')
   const [files, setFiles] = useState<PendingFile[]>(
@@ -166,9 +191,12 @@ export function TaskForm({
         assigneeId,
         assignerId: initial?.assignerId ?? me.id,
         dueAt: due ? new Date(due).toISOString() : undefined,
+        startOn: scheduled ? startOn : undefined,
+        endOn: scheduled ? endOn : undefined,
         priority,
         tags,
-        parentId: parentId || undefined,
+        // Subtasks can't be set here any more; an existing link is kept.
+        parentId: initial?.parentId,
         attachments: files.map((f) => f.meta),
         createdAt: initial?.createdAt ?? new Date().toISOString(),
         departmentId,
@@ -234,15 +262,35 @@ export function TaskForm({
           )}
         </Field>
 
-        <Field label="Due Date">
+        <Field label="Due Date" className="md:col-span-2">
           {(id) => (
-            <input
-              id={id}
-              type="datetime-local"
-              value={due}
-              onChange={(e) => setDue(e.target.value)}
-              className={clsx(inputCls, !due && 'text-ink-3')}
-            />
+            <div className="flex items-center gap-2">
+              <span id={id} className="min-w-0 flex-1">
+                <DateField label="Due date" value={dueDay} onChange={setDueDay} placeholder="No due date" />
+              </span>
+              {dueDay && (
+                <>
+                  <input
+                    type="time"
+                    aria-label="Due time"
+                    value={dueTime}
+                    step={900}
+                    onChange={(e) => setDueTime(e.target.value)}
+                    className="w-[7.5rem] shrink-0 border-l border-[var(--line)] bg-transparent pl-3 text-[15px] text-ink-2 tabular-nums outline-none"
+                  />
+                  <button
+                    type="button"
+                    aria-label="Remove due date"
+                    onClick={() => setDueDay('')}
+                    className="grid size-6 shrink-0 place-items-center rounded-full text-ink-3 hover:bg-control-hover hover:text-ink"
+                  >
+                    <svg viewBox="0 0 16 16" className="size-3" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden>
+                      <path d="M4 4l8 8M12 4l-8 8" />
+                    </svg>
+                  </button>
+                </>
+              )}
+            </div>
           )}
         </Field>
 
@@ -259,7 +307,7 @@ export function TaskForm({
           )}
         </Field>
 
-        <Field label="Status" chevron>
+        <Field label="Status" chevron className={isAdmin && departments.length > 1 ? undefined : 'md:col-span-2'}>
           {(id) => (
             <select id={id} value={column} onChange={(e) => setColumn(e.target.value as ColumnId)} className={selectCls}>
               {COLUMNS.map((c) => (
@@ -290,23 +338,69 @@ export function TaskForm({
           </Field>
         )}
 
-        <Field label="Subtask of" className={isAdmin && departments.length > 1 ? undefined : 'md:col-span-2'} chevron>
-          {(id) => (
-            <select
-              id={id}
-              value={parentId}
-              onChange={(e) => setParentId(e.target.value)}
-              className={clsx(selectCls, 'truncate', !parentId && 'text-ink-3')}
-            >
-              <option value="">None</option>
-              {parentOptions.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.title}
-                </option>
-              ))}
-            </select>
-          )}
-        </Field>
+        <div data-tour="form-schedule" className="rounded-xl bg-field shadow-[0_0_0_1px_var(--line)] md:col-span-3">
+          <label className="flex min-h-12 cursor-pointer items-center gap-3 px-3 py-2">
+            <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-[color-mix(in_srgb,var(--accent)_14%,transparent)] text-accent">
+              <ScheduleIcon />
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block text-[15px] text-ink">Show on schedule</span>
+              <span className="block truncate text-[12px] text-ink-3">
+                {scheduled ? `${formatSpan(startOn, endOn)} · ${plural(days, 'day')}` : 'Plan it on the timeline with a start and end date'}
+              </span>
+            </span>
+            <Toggle checked={scheduled} onChange={turnOnSchedule} label="Show on schedule" />
+          </label>
+          <AnimatePresence initial={false}>
+            {scheduled && (
+              <motion.div
+                initial={{ opacity: 0, height: 0 }}
+                animate={{ opacity: 1, height: 'auto' }}
+                exit={{ opacity: 0, height: 0 }}
+                transition={{ type: 'spring', bounce: 0, duration: 0.35 }}
+                className="overflow-hidden"
+              >
+                <div className="grid grid-cols-2 gap-2 border-t border-[var(--line)] px-3 pt-2.5 pb-3 sm:grid-cols-[1fr_1fr_auto]">
+                  <div className="min-w-0 rounded-lg bg-control/60 px-2.5 pt-1 pb-1.5">
+                    <span className="block text-[11px] font-medium text-ink-2">Start</span>
+                    <DateField label="Start date" value={startOn} onChange={changeStart} span={{ start: startOn, end: endOn }} />
+                  </div>
+                  <div className="min-w-0 rounded-lg bg-control/60 px-2.5 pt-1 pb-1.5">
+                    <span className="block text-[11px] font-medium text-ink-2">End</span>
+                    <DateField label="End date" value={endOn} onChange={(v) => setEndOn(v < startOn ? startOn : v)} min={startOn} span={{ start: startOn, end: endOn }} />
+                  </div>
+                  <div className="col-span-2 flex items-center justify-between gap-2 rounded-lg bg-control/60 px-2.5 py-1.5 sm:col-span-1">
+                    <span className="text-[11px] font-medium text-ink-2 sm:sr-only">Duration</span>
+                    <div className="flex items-center gap-1" role="group" aria-label="Duration">
+                      <button
+                        type="button"
+                        aria-label="One day shorter"
+                        disabled={days <= 1}
+                        onClick={() => changeDuration(days - 1)}
+                        className="grid size-8 place-items-center rounded-full bg-field text-ink shadow-[0_0_0_0.5px_var(--line)] transition-transform active:scale-90 disabled:opacity-35"
+                      >
+                        <svg viewBox="0 0 16 16" className="size-3.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden>
+                          <path d="M3.5 8h9" />
+                        </svg>
+                      </button>
+                      <DurationLabel days={days} />
+                      <button
+                        type="button"
+                        aria-label="One day longer"
+                        onClick={() => changeDuration(days + 1)}
+                        className="grid size-8 place-items-center rounded-full bg-field text-ink shadow-[0_0_0_0.5px_var(--line)] transition-transform active:scale-90"
+                      >
+                        <svg viewBox="0 0 16 16" className="size-3.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden>
+                          <path d="M8 3.5v9M3.5 8h9" />
+                        </svg>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </div>
 
         <Field label="Tags" className="md:col-span-3">
           {(id) => (
@@ -536,5 +630,61 @@ function Field({
         </svg>
       )}
     </div>
+  )
+}
+
+const ScheduleIcon = () => (
+  <svg viewBox="0 0 20 20" className="size-[18px]" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden>
+    <path d="M3 5h8M6 10h9M4 15h6" strokeWidth="2.6" />
+  </svg>
+)
+
+/** iOS-style switch; the knob springs across. */
+function Toggle({ checked, onChange, label }: { checked: boolean; onChange: (v: boolean) => void; label: string }) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={label}
+      onClick={(e) => {
+        e.preventDefault()
+        onChange(!checked)
+      }}
+      className={clsx(
+        'relative h-[31px] w-[51px] shrink-0 rounded-full transition-colors duration-200',
+        checked ? 'bg-[var(--p-low)]' : 'bg-[color-mix(in_srgb,var(--ink-3)_45%,transparent)]',
+      )}
+    >
+      <motion.span
+        className="absolute top-[2px] left-[2px] size-[27px] rounded-full bg-white shadow-[0_3px_8px_rgba(0,0,0,0.15),0_1px_1px_rgba(0,0,0,0.16)]"
+        animate={{ x: checked ? 20 : 0 }}
+        transition={{ type: 'spring', stiffness: 600, damping: 38 }}
+      />
+    </button>
+  )
+}
+
+/** "5 days": the number rolls up or down as it changes. */
+function DurationLabel({ days }: { days: number }) {
+  const prev = useRef(days)
+  const dir = days > prev.current ? 1 : -1
+  prev.current = days
+  return (
+    <span className="relative inline-flex h-8 min-w-[4.5rem] items-center justify-center overflow-hidden text-[14px] text-ink tabular-nums" aria-live="polite">
+      <AnimatePresence initial={false} mode="popLayout" custom={dir}>
+        <motion.span
+          key={days}
+          custom={dir}
+          variants={{ enter: (d: number) => ({ y: d * 12, opacity: 0 }), center: { y: 0, opacity: 1 }, exit: (d: number) => ({ y: d * -12, opacity: 0 }) }}
+          initial="enter"
+          animate="center"
+          exit="exit"
+          transition={{ type: 'spring', bounce: 0, duration: 0.3 }}
+        >
+          {plural(days, 'day')}
+        </motion.span>
+      </AnimatePresence>
+    </span>
   )
 }

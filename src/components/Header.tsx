@@ -3,10 +3,12 @@ import { AnimatePresence, motion } from 'motion/react'
 import clsx from 'clsx'
 import type { Department, Member, ViewMode } from '../types'
 import { Avatar } from './Avatar'
-import { Calendar } from './Calendar'
+import { Calendar, calendarSurface } from './Calendar'
+import { PICKER, fromYmd, toYmd } from '../lib/dates'
 import type { Range } from '../lib/range'
 
 export type SortMode = 'priority' | 'due'
+export type Screen = 'board' | 'schedule' | 'notes'
 const SORT_LABEL: Record<SortMode, string> = { priority: 'Priority', due: 'Due date' }
 const MODES: { id: ViewMode; label: string }[] = [
   { id: 'day', label: 'Day' },
@@ -58,6 +60,9 @@ interface Props {
   views: ViewOption[]
   view: string
   onView: (id: string) => void
+  /** Kanban board or schedule (Gantt) */
+  screen: Screen
+  onScreen: (s: Screen) => void
 }
 
 export interface ViewOption {
@@ -88,6 +93,8 @@ export function Header({
   views,
   view,
   onView,
+  screen,
+  onScreen,
 }: Props) {
   return (
     <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3 px-4 pt-[max(16px,env(safe-area-inset-top))] pb-4 md:px-8 md:pt-6 lg:px-[6%]">
@@ -129,7 +136,10 @@ export function Header({
         transition={{ type: 'spring', stiffness: 300, damping: 30, delay: 0.05 }}
         className="flex w-full flex-wrap items-center gap-2 md:w-auto md:justify-end md:gap-3 xl:flex-nowrap"
       >
-        {/* Whose board — first row on phones, left of Day/Week/Month on desktop */}
+        {/* Board or schedule, then whose board — first row on phones */}
+        <ScreenSwitch screen={screen} onScreen={onScreen} />
+        {screen !== 'notes' && (
+          <>
         <PersonSwitch views={views} view={view} onView={onView} />
 
         {/* Date stepper — full width row on phones */}
@@ -144,10 +154,14 @@ export function Header({
           <TodayMenu mode={mode} isCurrent={isCurrent} onToday={onToday} />
         </div>
 
-        <ModeSwitch mode={mode} onMode={onMode} />
-        <div className="md:order-3">
-          <SortMenu sortMode={sortMode} onSort={onSort} />
-        </div>
+        <ModeSwitch mode={mode} onMode={onMode} modes={screen === 'schedule' ? MODES.filter((m) => m.id !== 'day') : MODES} />
+        {screen === 'board' && (
+          <div className="md:order-3">
+            <SortMenu sortMode={sortMode} onSort={onSort} />
+          </div>
+        )}
+          </>
+        )}
       </motion.div>
     </header>
   )
@@ -233,17 +247,37 @@ function DateButton({
           </motion.span>
         </AnimatePresence>
       </button>
+      {PICKER === 'native' && (
+        // Phones and tablets: the system date picker (iOS wheels / Android calendar).
+        // Picking any day shows the day, week or month it falls in.
+        <input
+          type="date"
+          aria-label={`${label}. Choose a date`}
+          value={toYmd(range.start)}
+          onChange={(e) => e.target.value && onPick(fromYmd(e.target.value))}
+          className="absolute inset-0 size-full cursor-pointer appearance-none opacity-0"
+          style={{ fontSize: 16 }}
+        />
+      )}
       <AnimatePresence>
-        {open && (
+        {open && PICKER !== 'native' && (
           <motion.div
             role="dialog"
             aria-label={`Choose a ${mode}`}
-            {...pop}
+            {...(PICKER === 'windows'
+              ? {
+                  initial: { opacity: 0, y: -8 },
+                  animate: { opacity: 1, y: 0 },
+                  exit: { opacity: 0, transition: { duration: 0.1 } },
+                  transition: { duration: 0.2, ease: [0, 0, 0, 1] as const },
+                }
+              : pop)}
             style={{ transformOrigin: 'top center' }}
-            className={clsx(popover, 'left-1/2 -translate-x-1/2')}
+            className={clsx('absolute top-full left-1/2 z-40 mt-2 -translate-x-1/2', calendarSurface(PICKER))}
           >
             <Calendar
               mode={mode}
+              skin={PICKER}
               range={range}
               onPick={(d) => {
                 onPick(d)
@@ -320,10 +354,10 @@ function TodayMenu({ mode, isCurrent, onToday }: { mode: ViewMode; isCurrent: bo
 }
 
 /** iOS-style segmented control */
-function ModeSwitch({ mode, onMode }: { mode: ViewMode; onMode: (m: ViewMode) => void }) {
+function ModeSwitch({ mode, onMode, modes }: { mode: ViewMode; onMode: (m: ViewMode) => void; modes: typeof MODES }) {
   return (
     <div role="radiogroup" aria-label="Time frame" data-tour="timeframe" className="flex h-8 flex-1 rounded-full bg-control p-0.5 shadow-[0_0_0_0.5px_var(--line)] md:order-1 md:flex-none">
-      {MODES.map((m) => (
+      {modes.map((m) => (
         <button
           key={m.id}
           type="button"
@@ -615,6 +649,62 @@ function DepartmentPicker({
           </motion.ul>
         )}
       </AnimatePresence>
+    </div>
+  )
+}
+
+const BoardIcon = () => (
+  <svg viewBox="0 0 16 16" className="size-3.5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden>
+    <rect x="2" y="2.5" width="3.2" height="11" rx="1" />
+    <rect x="6.4" y="2.5" width="3.2" height="7.5" rx="1" />
+    <rect x="10.8" y="2.5" width="3.2" height="9.5" rx="1" />
+  </svg>
+)
+const ScheduleIcon = () => (
+  <svg viewBox="0 0 16 16" className="size-3.5" fill="none" stroke="currentColor" strokeLinecap="round" aria-hidden>
+    <path d="M2.5 4h6M5 8h8M3.5 12h5" strokeWidth="2.2" />
+  </svg>
+)
+
+const NotesIcon = () => (
+  <svg viewBox="0 0 16 16" className="size-3.5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+    <path d="M3 2.5h7.5L13 5v8.5H3zM5.5 6.5h5M5.5 9h3.5" />
+  </svg>
+)
+
+/** Board ⇄ Schedule ⇄ Notes, an iOS-style segmented control with a sliding pill. */
+function ScreenSwitch({ screen, onScreen }: { screen: Screen; onScreen: (s: Screen) => void }) {
+  const options = [
+    { id: 'board' as const, label: 'Board', icon: <BoardIcon />, key: 'B' },
+    { id: 'schedule' as const, label: 'Schedule', icon: <ScheduleIcon />, key: 'S' },
+    { id: 'notes' as const, label: 'Notes', icon: <NotesIcon />, key: 'E' },
+  ]
+  return (
+    <div role="radiogroup" aria-label="Show tasks as" data-tour="screen" className="flex h-8 shrink-0 rounded-full bg-control p-0.5 shadow-[0_0_0_0.5px_var(--line)]">
+      {options.map((o) => (
+        <button
+          key={o.id}
+          type="button"
+          role="radio"
+          aria-checked={screen === o.id}
+          title={`${o.label} (${o.key})`}
+          onClick={() => onScreen(o.id)}
+          className={clsx(
+            'relative flex items-center gap-1.5 rounded-full px-3 text-[13px] transition-colors duration-200',
+            screen === o.id ? 'text-ink' : 'text-ink-2 hover:text-ink',
+          )}
+        >
+          {screen === o.id && (
+            <motion.span
+              layoutId="screen-pill"
+              className="absolute inset-0 rounded-full bg-[var(--card)] shadow-[0_1px_3px_rgba(0,0,0,0.12),0_0_0_0.5px_var(--line)]"
+              transition={{ type: 'spring', bounce: 0, duration: 0.35 }}
+            />
+          )}
+          <span className="relative">{o.icon}</span>
+          <span className="relative">{o.label}</span>
+        </button>
+      ))}
     </div>
   )
 }

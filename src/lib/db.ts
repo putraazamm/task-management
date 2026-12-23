@@ -19,6 +19,9 @@ export interface TaskRow {
   attachments: Attachment[]
   created_at?: string
   completed_at: string | null
+  /** Schedule (Gantt) days, YYYY-MM-DD */
+  start_on: string | null
+  end_on: string | null
 }
 
 export function toRow(task: Task, status: ColumnId): TaskRow {
@@ -37,6 +40,8 @@ export function toRow(task: Task, status: ColumnId): TaskRow {
     parent_id: task.parentId ?? null,
     attachments: task.attachments ?? [],
     completed_at: task.completedAt ?? null,
+    start_on: task.startOn && task.endOn ? task.startOn : null,
+    end_on: task.startOn && task.endOn ? task.endOn : null,
   }
 }
 
@@ -59,6 +64,8 @@ export function fromRow(r: TaskRow): { task: Task; status: ColumnId; position: n
       completedAt: r.completed_at ?? undefined,
       position: r.position,
       departmentId: r.department_id,
+      startOn: r.start_on ?? undefined,
+      endOn: r.end_on ?? undefined,
     },
   }
 }
@@ -84,6 +91,8 @@ export function rowKey(r: TaskRow) {
     r.parent_id,
     (r.attachments ?? []).map((a) => [a.id, a.name, a.size, a.type, a.url ?? null]),
     time(r.completed_at),
+    r.start_on ?? null,
+    r.end_on ?? null,
   ])
 }
 

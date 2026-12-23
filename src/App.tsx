@@ -14,7 +14,10 @@ import { attachmentPath, deleteFile } from './lib/attachments'
 import { BoardContext } from './lib/boardContext'
 import { useMediaQuery } from './lib/useMediaQuery'
 import { Board } from './components/Board'
-import { Header, type SortMode, type ViewOption } from './components/Header'
+import { Header, type Screen, type SortMode, type ViewOption } from './components/Header'
+import { NotesHome } from './components/notes/NotesHome'
+import { NoteCanvas } from './components/notes/Canvas'
+import { getNote, type Note } from './lib/notes'
 import { filterByDepartment, filterByPerson, type BoardView } from './lib/people'
 import { OwnerDashboard } from './components/OwnerDashboard'
 import { Sheet, SheetView } from './components/Sheet'
@@ -22,13 +25,14 @@ import { TaskForm, type TaskDraft } from './components/TaskForm'
 import { TaskDetail } from './components/TaskDetail'
 import { Toaster, toast } from './components/Toaster'
 import { SettingsPanel } from './components/Settings'
-import { Login, Splash } from './components/Login'
+import { Login, NewPassword, Splash } from './components/Login'
 import { WelcomeIntro, consumeIntroFlag, type Greeting } from './components/WelcomeIntro'
 import { supabase } from './lib/supabase'
-import { cancelAddingAccount, rememberProfile, setLabel, useAddingAccount, useSavedAccounts } from './lib/accounts'
-import { Cheer, ConfirmDone, fireConfetti, randomCheer, type CheerData } from './components/Celebrate'
+import { cancelAddingAccount, rememberProfile, setLabel, setRecoveringPassword, useAddingAccount, useRecoveringPassword, useSavedAccounts } from './lib/accounts'
+import { Cheer, fireConfetti, randomCheer, type CheerData } from './components/Celebrate'
 import { SelectionBar } from './components/SelectionBar'
-import type { Board as BoardData } from './types'
+import { Schedule } from './components/Schedule'
+import { toYmd } from './lib/dates'
 import type { Session } from '@supabase/supabase-js'
 
 const PRIORITY_RANK: Record<Priority, number> = { high: 0, medium: 1, low: 2 }
@@ -40,7 +44,7 @@ const comparators: Record<SortMode, (a: Task, b: Task) => number> = {
 }
 
 type Modal =
-  | { kind: 'create'; id: string }
+  | { kind: 'create'; id: string; scheduleFrom?: string }
   | { kind: 'settings' }
   | { kind: 'view'; id: string }
   | { kind: 'edit'; id: string }
@@ -52,6 +56,12 @@ export default function App() {
   const { session, loading } = useSession()
   // "Add account" shows the sign-in screen while the current account stays signed in.
   const adding = useAddingAccount()
+  // Opened the emailed reset link: choose a new password before anything else.
+  const recovering = useRecoveringPassword()
+  useEffect(() => {
+    // An expired or used link signs nobody in: forget it, so a later normal sign-in isn't asked for a new password.
+    if (!loading && !session && recovering) setRecoveringPassword(false)
+  }, [loading, session, recovering])
   // Welcome intro after signing in (flag survives the Google redirect).
   const [intro, setIntro] = useState(consumeIntroFlag)
   const [boardReady, setBoardReady] = useState(false)
@@ -72,6 +82,8 @@ export default function App() {
     <MotionConfig reducedMotion="user">
       {loading ? (
         <Splash />
+      ) : session && recovering ? (
+        <NewPassword onDone={() => setRecoveringPassword(false)} />
       ) : session && !adding ? (
         <SignedIn
           key={session.user.id}
@@ -192,8 +204,6 @@ function BoardApp({
   onReady: () => void
 }) {
   const [draggingId, setDraggingId] = useState<string | null>(null)
-  /** Card dropped into Done, waiting for "Are you sure?" — saving stays paused meanwhile. */
-  const [pendingDone, setPendingDone] = useState<{ taskIds: string[]; before: BoardData } | null>(null)
   const [cheer, setCheer] = useState<CheerData | null>(null)
   // ----- Selecting several cards -----
   const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set())
@@ -205,7 +215,7 @@ function BoardApp({
     })
   }, [])
   const clearSelection = useCallback(() => setSelected((prev) => (prev.size ? new Set() : prev)), [])
-  const { board, setBoard, loaded } = useBoard(draggingId !== null || pendingDone !== null)
+  const { board, setBoard, loaded } = useBoard(draggingId !== null)
   useEffect(() => {
     if (loaded) onReady()
   }, [loaded, onReady])
@@ -213,6 +223,16 @@ function BoardApp({
   const [sortMode, setSortMode] = useState<SortMode | null>(null)
   const scrollToColumnRef = useRef<((id: ColumnId) => void) | null>(null)
   const isPhone = useMediaQuery('(max-width: 767px)')
+
+  // ----- Board or schedule (remembered on this device) -----
+  const [screen, setScreenState] = useState<Screen>(() => {
+    try {
+      const s = localStorage.getItem('taskie.screen')
+      return s === 'schedule' || s === 'notes' ? s : 'board'
+    } catch {
+      return 'board'
+    }
+  })
 
   // ----- Time frame -----
   const [viewMode, setViewMode] = useState<ViewMode>('week')
@@ -234,6 +254,58 @@ function BoardApp({
     setDirection(d < range.start ? -1 : 1)
     setAnchor(d)
   }
+  const setScreen = (next: Screen) => {
+    setScreenState(next)
+    try {
+      localStorage.setItem('taskie.screen', next)
+    } catch {
+      /* not remembered */
+    }
+    // A one-day schedule isn't useful: show the week around it.
+    if (next === 'schedule' && viewMode === 'day') setViewMode('week')
+    if (next === 'schedule') setSelected((prev) => (prev.size ? new Set() : prev))
+  }
+  /** New task: from the schedule it starts on the schedule, today (or the first day shown). */
+  // ----- Notes -----
+  const [openNote, setOpenNote] = useState<Note | null>(null)
+  const [newCanvas, setNewCanvas] = useState(0)
+  const [notesChanged, setNotesChanged] = useState(0)
+  /** Each open canvas gets its own address (?note=…), so Back closes it and links open it. */
+  const showNote = useCallback((n: Note) => {
+    setOpenNote(n)
+    if (new URLSearchParams(location.search).get('note') !== n.id) history.pushState({ note: n.id }, '', `?note=${n.id}`)
+  }, [])
+  const closeNote = useCallback(() => {
+    if (history.state?.note) history.back()
+    else {
+      history.replaceState(null, '', location.pathname)
+      setOpenNote(null)
+      setNotesChanged((n) => n + 1)
+    }
+  }, [])
+  useEffect(() => {
+    const onPop = () => {
+      if (!history.state?.note) {
+        setOpenNote(null)
+        setNotesChanged((n) => n + 1)
+      }
+    }
+    addEventListener('popstate', onPop)
+    return () => removeEventListener('popstate', onPop)
+  }, [])
+
+  const newTask = () =>
+    screen === 'notes' ? setNewCanvas((n) => n + 1) : setModal({
+      kind: 'create',
+      id: crypto.randomUUID(),
+      scheduleFrom: screen === 'schedule' ? (isCurrent || viewMode === 'day' ? toYmd(new Date()) : toYmd(range.start)) : undefined,
+    })
+  const reschedule = (id: string, startOn: string, endOn: string) =>
+    setBoard((prev) => {
+      const found = locate(prev, id)
+      return found ? upsertTask(prev, { ...found.task, startOn, endOn }, found.column) : prev
+    })
+
   /** If a task is due after the period on screen, jump there so it doesn't vanish. */
   const reveal = (dueAt?: string) => {
     if (dueAt && new Date(dueAt).getTime() >= range.end.getTime()) {
@@ -273,26 +345,31 @@ function BoardApp({
     if (!views.some((v) => v.id === view)) setView('me')
   }, [views, view])
 
+  // This department and person, every period (the schedule shows its own dates).
+  const personBoard = useMemo(
+    () => filterByPerson(filterByDepartment(board, department), view, account.me.id),
+    [board, department, view, account.me.id],
+  )
   const visible = useMemo(
     () =>
       filterBoard(
-        filterByPerson(filterByDepartment(board, department), view, account.me.id),
+        personBoard,
         range,
-        new Set([...(draggingId ? [draggingId] : []), ...(pendingDone?.taskIds ?? [])]),
+        new Set(draggingId ? [draggingId] : []),
       ),
-    [board, department, view, account.me.id, range, draggingId, pendingDone],
+    [personBoard, range, draggingId],
   )
   // Cards that leave the screen (other board, period or department; deleted) stop being selected.
   // Not mid-drag: the cards riding along are briefly off the board then.
   useEffect(() => {
-    if (draggingId || pendingDone) return
+    if (draggingId) return
     setSelected((prev) => {
       if (!prev.size) return prev
       const shown = new Set(COLUMNS.flatMap((c) => visible[c.id].map((t) => t.id)))
       const next = new Set([...prev].filter((id) => shown.has(id)))
       return next.size === prev.size ? prev : next
     })
-  }, [visible, draggingId, pendingDone])
+  }, [visible, draggingId])
 
   /** "Move to" from the selection bar */
   const moveSelected = (to: ColumnId) => {
@@ -305,7 +382,7 @@ function BoardApp({
       return found ? upsertTask(b, found.task, to) : b
     }, prev))
     clearSelection()
-    if (to === 'done') setPendingDone({ taskIds: moving, before: board })
+    if (to === 'done') celebrateDone(moving)
     else toast(`Moved ${moving.length} ${moving.length === 1 ? 'task' : 'tasks'} to ${COLUMNS.find((c) => c.id === to)?.title}`)
     scrollToColumnRef.current?.(to)
   }
@@ -342,11 +419,30 @@ function BoardApp({
   )
   // Esc clears the selection (when no window or alert is open).
   useEffect(() => {
-    if (!selected.size || modal || pendingDone) return
+    if (!selected.size || modal) return
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && !draggingId && clearSelection()
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [selected, modal, pendingDone, draggingId, clearSelection])
+  }, [selected, modal, draggingId, clearSelection])
+
+  // Link to a canvas (?note=…)
+  useEffect(() => {
+    if (!loaded) return
+    const id = new URLSearchParams(location.search).get('note')
+    if (!id) return
+    getNote(id)
+      .then((n) => {
+        if (n) {
+          setScreen('notes')
+          history.replaceState({ note: n.id }, '', `?note=${n.id}`)
+          setOpenNote(n)
+        } else {
+          history.replaceState(null, '', location.pathname)
+          toast('That canvas isn’t shared with you, or it was deleted')
+        }
+      })
+      .catch(() => toast('Couldn’t open that canvas'))
+  }, [loaded])
 
   // Deep link (?task=…&file=…) from "Copy link": open that task and preview the file.
   const [linkedPreview, setLinkedPreview] = useState<string | undefined>()
@@ -408,32 +504,20 @@ function BoardApp({
     setModal(null)
   }
 
-  const parentOptions = (selfId?: string) =>
-    allTasks(board).filter((t) => t.id !== selfId && !t.parentId)
 
   const formProps = {
     knownTags,
     onClose: closeModal,
   }
 
-  const pendingTitle = pendingDone
-    ? pendingDone.taskIds.length > 1
-      ? `these ${pendingDone.taskIds.length} tasks`
-      : `“${locate(board, pendingDone.taskIds[0])?.task.title ?? 'this task'}”`
-    : null
-  const confirmDone = useCallback(() => {
-    if (!pendingDone) return
-    const n = pendingDone.taskIds.length
-    const detail = n > 1 ? `${n} tasks are done` : `“${locate(board, pendingDone.taskIds[0])?.task.title ?? 'Task'}” is done`
-    setPendingDone(null) // resumes saving
+  /** Tasks just dropped into Done: confetti and a cheer, straight away. */
+  const celebrateDone = (taskIds: string[]) => {
+    if (!taskIds.length) return
+    const n = taskIds.length
+    const detail = n > 1 ? `${n} tasks are done` : `“${locate(board, taskIds[0])?.task.title ?? 'Task'}” is done`
     fireConfetti()
     setCheer({ id: Date.now(), text: randomCheer(), detail })
-  }, [pendingDone, board])
-  const cancelDone = useCallback(() => {
-    if (!pendingDone) return
-    setBoard(pendingDone.before) // back exactly where it was; nothing was saved
-    setPendingDone(null)
-  }, [pendingDone, setBoard])
+  }
   const clearCheer = useCallback(() => setCheer(null), [])
 
   // ----- Tutorials (see lib/tours.ts) -----
@@ -442,12 +526,12 @@ function BoardApp({
   const tourPlace: TourPlace | null = modal?.kind === 'settings' ? 'settings' : modal || ownerOpen ? null : 'board'
   useEffect(() => {
     // Plays by itself the first time someone reaches a screen, once nothing else is going on.
-    if (tour || introPlaying || !loaded || !tourPlace || pendingDone || draggingId) return
+    if (tour || introPlaying || !loaded || !tourPlace || draggingId) return
     const due = dueTour(tourPlace, seenRef.current)
     if (!due) return
     const t = setTimeout(() => setTour(due), tourPlace === 'settings' ? 550 : 700)
     return () => clearTimeout(t)
-  }, [tour, introPlaying, loaded, tourPlace, pendingDone, draggingId])
+  }, [tour, introPlaying, loaded, tourPlace, draggingId])
   const finishTour = useCallback((_completed: boolean, visited: string[]) => {
     setTour(null)
     const seen = seenRef.current
@@ -473,11 +557,15 @@ function BoardApp({
   // ----- Keyboard shortcuts (listed in Settings) -----
   const shortcutRef = useRef<(e: KeyboardEvent) => void>(() => {})
   shortcutRef.current = (e) => {
-    if (modal || tour || pendingDone || draggingId || ownerOpen || ignoreShortcut(e)) return
+    if (modal || tour || draggingId || ownerOpen || openNote || ignoreShortcut(e)) return
     const k = e.key.length === 1 ? e.key.toLowerCase() : e.key
-    if (k === 'n') setModal({ kind: 'create', id: crypto.randomUUID() })
-    else if (k === 't') goToday(viewMode)
+    if (k === 'n') newTask()
+    else if (k === 't') goToday(screen === 'schedule' && viewMode === 'day' ? 'week' : viewMode)
+    else if (k === 'b') setScreen('board')
+    else if (k === 's') setScreen('schedule')
+    else if (k === 'e') setScreen('notes')
     else if (k === 'd' || k === 'w' || k === 'm') {
+      if (k === 'd' && screen === 'schedule') return
       setDirection(0)
       setViewMode(k === 'd' ? 'day' : k === 'w' ? 'week' : 'month')
     } else if (k === 'ArrowLeft' || k === 'ArrowRight') shift(k === 'ArrowLeft' ? -1 : 1)
@@ -519,22 +607,41 @@ function BoardApp({
             views={views}
             view={view}
             onView={setView}
+            screen={screen}
+            onScreen={setScreen}
           />
-          <Board
-            board={board}
-            visible={visible}
-            setBoard={setBoard}
-            onDraggingChange={setDraggingId}
-            onMovedToDone={(taskIds, before) => setPendingDone({ taskIds, before })}
-            scrollToColumnRef={scrollToColumnRef}
-          />
+          {screen === 'notes' ? (
+            <NotesHome me={account.me} member={account.member} onOpen={showNote} createSignal={newCanvas} refreshSignal={notesChanged} />
+          ) : screen === 'board' ? (
+            <Board
+              board={board}
+              visible={visible}
+              setBoard={setBoard}
+              onDraggingChange={setDraggingId}
+              onMovedToDone={celebrateDone}
+              scrollToColumnRef={scrollToColumnRef}
+            />
+          ) : (
+            <Schedule
+              board={personBoard}
+              range={range}
+              mode={viewMode}
+              isPhone={isPhone}
+              direction={direction}
+              canEdit={account.canEditTask}
+              member={account.member}
+              onOpen={openTask}
+              onReschedule={reschedule}
+              onNew={(startOn) => setModal({ kind: 'create', id: crypto.randomUUID(), scheduleFrom: startOn })}
+            />
+          )}
         </div>
 
         <motion.button
           type="button"
-          aria-label="New task"
+          aria-label={screen === 'notes' ? 'New canvas' : 'New task'}
           data-tour="new"
-          onClick={() => setModal({ kind: 'create', id: crypto.randomUUID() })}
+          onClick={newTask}
           initial={{ scale: 0, opacity: 0 }}
           // Out of the way while the selection bar is up
           animate={{ scale: selected.size ? 0 : 1, opacity: selected.size ? 0 : draggingId ? 0.3 : 1 }}
@@ -556,8 +663,8 @@ function BoardApp({
               initialColumn="backlog"
               defaultAssigneeId={account.isAdmin && view !== 'all' && view !== 'me' ? view : account.me.id}
               departmentId={department}
-              parentOptions={parentOptions()}
               taskId={modal.id}
+              scheduleFrom={modal.scheduleFrom}
               onSubmit={(draft, column) => createTask(modal.id, draft, column)}
               onCancel={closeModal}
             />
@@ -595,7 +702,6 @@ function BoardApp({
                   taskId={taskModal.id}
                   initial={current.task}
                   initialColumn={current.column}
-                  parentOptions={parentOptions(taskModal.id)}
                   onSubmit={(draft, column) => saveTask(taskModal.id, draft, column)}
                   onCancel={() => setModal({ kind: 'view', id: taskModal.id })}
                 />
@@ -606,8 +712,10 @@ function BoardApp({
         <AnimatePresence>
           {ownerOpen && <OwnerDashboard key="owner" onClose={() => setOwnerOpen(false)} />}
         </AnimatePresence>
+        <AnimatePresence>
+          {openNote && <NoteCanvas key={openNote.id} note={openNote} me={account.me} member={account.member} onClose={closeNote} />}
+        </AnimatePresence>
         <SelectionBar count={selected.size} disabled={selectedColumns} onMove={moveSelected} onClear={clearSelection} />
-        <ConfirmDone title={pendingTitle} onConfirm={confirmDone} onCancel={cancelDone} />
         <Cheer cheer={cheer} onDone={clearCheer} />
         <AnimatePresence>
           {tour && <Tour key={tour.id} steps={tourSteps} onPlace={showPlace} onFinish={finishTour} />}

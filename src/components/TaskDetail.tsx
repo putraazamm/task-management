@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from 'motion/react'
 import clsx from 'clsx'
 import { COLUMNS, type Board, type ColumnId, type Task } from '../types'
 import { formatDue, formatDateTime, isOverdue } from '../lib/format'
+import { formatSpan, plural, spanDays } from '../lib/dates'
 import { allTasks, locate } from '../lib/boardOps'
 import { isCarriedOver, type Range } from '../lib/range'
 import { CloseButton } from './Sheet'
@@ -94,6 +95,11 @@ export function TaskDetail({ task, column, board, range, onEdit, onClose, onOpen
             <span className="text-ink-3">No due date</span>
           )}
         </Row>
+        {task.startOn && task.endOn && (
+          <Row label="Schedule">
+            {formatSpan(task.startOn, task.endOn)} <span className="text-ink-3">· {plural(spanDays(task.startOn, task.endOn), 'day')}</span>
+          </Row>
+        )}
         <Row label="Priority">
           <span className="flex items-center gap-1.5">
             <span className="size-2.5 rounded-full" style={{ background: PRIORITY_COLOR[task.priority] }} />

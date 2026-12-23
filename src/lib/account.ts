@@ -3,7 +3,7 @@ import type { Session } from '@supabase/supabase-js'
 import { FunctionsHttpError } from '@supabase/supabase-js'
 import type { Company, Department, Member, Role } from '../types'
 import { supabase } from './supabase'
-import { rememberSession, sessionChanged, signOutCurrent } from './accounts'
+import { rememberSession, sessionChanged, setRecoveringPassword, signOutCurrent } from './accounts'
 
 // ---------- session ----------
 
@@ -20,6 +20,7 @@ export function useSession() {
     const { data } = supabase.auth.onAuthStateChange((event, s) => {
       // Remember every account signed in on this device (for switching), with its latest tokens.
       if (s) rememberSession(s)
+      if (event === 'PASSWORD_RECOVERY') setRecoveringPassword(true)
       sessionChanged(event, s)
       setSession(s)
     })

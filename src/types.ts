@@ -48,6 +48,10 @@ export interface Task {
   position?: number
   /** The department board this task belongs to */
   departmentId: string
+  /** On the schedule (Gantt) from this day… (YYYY-MM-DD, local) */
+  startOn?: string
+  /** …to this day, inclusive. Both set, or neither. */
+  endOn?: string
 }
 
 export const emptyBoard = (): Board => ({ backlog: [], todo: [], in_progress: [], review: [], done: [] })

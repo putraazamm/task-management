@@ -36,12 +36,20 @@ const ACCOUNTS_STEP: TourStep = {
   body: 'Have a personal and a work account? Add both here, label them, and switch with one tap. No password each time.',
 }
 
+const SCHEDULE_STEP: TourStep = {
+  id: 'screen',
+  target: ['[data-tour="screen"]'],
+  title: 'Board, Schedule, Notes',
+  body: 'Schedule shows tasks on a timeline: drag a bar to move it. Notes is a free canvas for ideas, sketches and tables, private or shared with your department.',
+}
+
 const BOARD: TourDef = {
   id: 'board',
   place: 'board',
   steps: (c) => [
     { id: 'hello', title: 'Quick tour', body: `Hi ${c.name}! Let me show you around Taskie. It takes about a minute.` },
     { id: 'department', target: ['[data-tour="department"]'], title: 'Departments', body: 'Switch between your company’s departments. Each one has its own board.' },
+    SCHEDULE_STEP,
     { id: 'people', target: ['[data-tour="people"]'], title: 'Whose board', body: 'See everyone’s tasks, just yours, or one teammate’s. Other people’s boards are view-only.' },
     { id: 'timeframe', target: ['[data-tour="timeframe"]'], title: 'Day, Week, Month', body: 'How much time the board shows. Unfinished tasks carry over into the next day, week or month.' },
     { id: 'date', target: ['[data-tour="date"]'], title: 'Pick a date', body: 'Tap the date to choose from a calendar. The arrows on each side step back and forward.' },
@@ -50,7 +58,7 @@ const BOARD: TourDef = {
     { id: 'columns', target: ['[data-tour="column-tabs"]', '[data-column="todo"] > header'], title: 'Columns', body: 'Tasks travel left to right: Backlog → To Do → In Progress → Review → Done.' },
     { id: 'card', target: ['[data-task-id]'], title: 'Tasks', body: 'Drag a card to another column (on a phone, press and hold first). Tap it to see all its details.' },
     { id: 'select', target: ['[data-task-id] [role="checkbox"]'], title: 'Move several at once', body: 'Tick this circle, or Shift + click cards, to select a few and move them together.' },
-    { id: 'done', target: ['[data-tab="done"]', '[data-column="done"] > header'], title: 'Done!', body: 'Finished a task? Drop it in Done. We’ll double-check with you, then celebrate.' },
+    { id: 'done', target: ['[data-tab="done"]', '[data-column="done"] > header'], title: 'Done!', body: 'Finished a task? Drop it in Done and we’ll celebrate with you.' },
     { id: 'new', target: ['[data-tour="new"]'], title: 'New task', body: 'Create a task here, or just press N on your keyboard.' },
     {
       id: 'settings',
@@ -130,8 +138,37 @@ const ACCOUNTS: TourDef = {
   steps: () => [{ ...ACCOUNTS_STEP, title: 'New: more than one account' }],
 }
 
+/** Dec 2026: the schedule (Gantt) view */
+const SCHEDULE: TourDef = {
+  id: 'schedule',
+  place: 'board',
+  partOf: 'board',
+  steps: () => [
+    {
+      ...SCHEDULE_STEP,
+      title: 'New: the schedule',
+      body: 'Switch to Schedule to see tasks on a timeline. Drag a bar to move it, or drag its ends to change the dates. Turn on “Show on schedule” in a task to add it.',
+    },
+  ],
+}
+
+/** Dec 2026: Notes canvases */
+const NOTES: TourDef = {
+  id: 'notes',
+  place: 'board',
+  partOf: 'board',
+  steps: () => [
+    {
+      ...SCHEDULE_STEP,
+      id: 'notes-new',
+      title: 'New: Notes',
+      body: 'Tap Notes for canvases like Arc’s Easel: write anywhere, add sticky notes, photos, drawings, shapes, arrows and tables. Share one with your department to work on it together.',
+    },
+  ],
+}
+
 /** Short "what's new" tours go here, each with `partOf`. */
-export const TOURS: TourDef[] = [BOARD, SETTINGS, ACCOUNTS]
+export const TOURS: TourDef[] = [BOARD, SETTINGS, ACCOUNTS, SCHEDULE, NOTES]
 
 export const fullTour = (place: TourPlace) => TOURS.find((t) => t.place === place && !t.partOf)!
 
