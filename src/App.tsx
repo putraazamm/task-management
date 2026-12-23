@@ -14,7 +14,10 @@ import { attachmentPath, deleteFile } from './lib/attachments'
 import { BoardContext } from './lib/boardContext'
 import { useMediaQuery } from './lib/useMediaQuery'
 import { Board } from './components/Board'
-import { Header, type SortMode, type ViewOption } from './components/Header'
+import { Header, type Screen, type SortMode, type ViewOption } from './components/Header'
+import { NotesHome } from './components/notes/NotesHome'
+import { NoteCanvas } from './components/notes/Canvas'
+import { getNote, type Note } from './lib/notes'
 import { filterByDepartment, filterByPerson, type BoardView } from './lib/people'
 import { OwnerDashboard } from './components/OwnerDashboard'
 import { Sheet, SheetView } from './components/Sheet'
@@ -22,17 +25,15 @@ import { TaskForm, type TaskDraft } from './components/TaskForm'
 import { TaskDetail } from './components/TaskDetail'
 import { Toaster, toast } from './components/Toaster'
 import { SettingsPanel } from './components/Settings'
-import { Login, Splash } from './components/Login'
+import { Login, NewPassword, Splash } from './components/Login'
 import { WelcomeIntro, consumeIntroFlag, type Greeting } from './components/WelcomeIntro'
 import { supabase } from './lib/supabase'
-import { cancelAddingAccount, rememberProfile, setLabel, useAddingAccount, useSavedAccounts } from './lib/accounts'
+import { cancelAddingAccount, rememberProfile, setLabel, setRecoveringPassword, useAddingAccount, useRecoveringPassword, useSavedAccounts } from './lib/accounts'
 import { Cheer, fireConfetti, randomCheer, type CheerData } from './components/Celebrate'
 import { SelectionBar } from './components/SelectionBar'
 import { Schedule } from './components/Schedule'
 import { toYmd } from './lib/dates'
 import type { Session } from '@supabase/supabase-js'
-
-type Screen = 'board' | 'schedule'
 
 const PRIORITY_RANK: Record<Priority, number> = { high: 0, medium: 1, low: 2 }
 const dueTime = (t: Task) => (t.dueAt ? new Date(t.dueAt).getTime() : Infinity)
@@ -55,6 +56,12 @@ export default function App() {
   const { session, loading } = useSession()
   // "Add account" shows the sign-in screen while the current account stays signed in.
   const adding = useAddingAccount()
+  // Opened the emailed reset link: choose a new password before anything else.
+  const recovering = useRecoveringPassword()
+  useEffect(() => {
+    // An expired or used link signs nobody in: forget it, so a later normal sign-in isn't asked for a new password.
+    if (!loading && !session && recovering) setRecoveringPassword(false)
+  }, [loading, session, recovering])
   // Welcome intro after signing in (flag survives the Google redirect).
   const [intro, setIntro] = useState(consumeIntroFlag)
   const [boardReady, setBoardReady] = useState(false)
@@ -75,6 +82,8 @@ export default function App() {
     <MotionConfig reducedMotion="user">
       {loading ? (
         <Splash />
+      ) : session && recovering ? (
+        <NewPassword onDone={() => setRecoveringPassword(false)} />
       ) : session && !adding ? (
         <SignedIn
           key={session.user.id}
@@ -218,7 +227,8 @@ function BoardApp({
   // ----- Board or schedule (remembered on this device) -----
   const [screen, setScreenState] = useState<Screen>(() => {
     try {
-      return localStorage.getItem('taskie.screen') === 'schedule' ? 'schedule' : 'board'
+      const s = localStorage.getItem('taskie.screen')
+      return s === 'schedule' || s === 'notes' ? s : 'board'
     } catch {
       return 'board'
     }
@@ -256,8 +266,36 @@ function BoardApp({
     if (next === 'schedule') setSelected((prev) => (prev.size ? new Set() : prev))
   }
   /** New task: from the schedule it starts on the schedule, today (or the first day shown). */
+  // ----- Notes -----
+  const [openNote, setOpenNote] = useState<Note | null>(null)
+  const [newCanvas, setNewCanvas] = useState(0)
+  const [notesChanged, setNotesChanged] = useState(0)
+  /** Each open canvas gets its own address (?note=…), so Back closes it and links open it. */
+  const showNote = useCallback((n: Note) => {
+    setOpenNote(n)
+    if (new URLSearchParams(location.search).get('note') !== n.id) history.pushState({ note: n.id }, '', `?note=${n.id}`)
+  }, [])
+  const closeNote = useCallback(() => {
+    if (history.state?.note) history.back()
+    else {
+      history.replaceState(null, '', location.pathname)
+      setOpenNote(null)
+      setNotesChanged((n) => n + 1)
+    }
+  }, [])
+  useEffect(() => {
+    const onPop = () => {
+      if (!history.state?.note) {
+        setOpenNote(null)
+        setNotesChanged((n) => n + 1)
+      }
+    }
+    addEventListener('popstate', onPop)
+    return () => removeEventListener('popstate', onPop)
+  }, [])
+
   const newTask = () =>
-    setModal({
+    screen === 'notes' ? setNewCanvas((n) => n + 1) : setModal({
       kind: 'create',
       id: crypto.randomUUID(),
       scheduleFrom: screen === 'schedule' ? (isCurrent || viewMode === 'day' ? toYmd(new Date()) : toYmd(range.start)) : undefined,
@@ -387,6 +425,25 @@ function BoardApp({
     return () => window.removeEventListener('keydown', onKey)
   }, [selected, modal, draggingId, clearSelection])
 
+  // Link to a canvas (?note=…)
+  useEffect(() => {
+    if (!loaded) return
+    const id = new URLSearchParams(location.search).get('note')
+    if (!id) return
+    getNote(id)
+      .then((n) => {
+        if (n) {
+          setScreen('notes')
+          history.replaceState({ note: n.id }, '', `?note=${n.id}`)
+          setOpenNote(n)
+        } else {
+          history.replaceState(null, '', location.pathname)
+          toast('That canvas isn’t shared with you, or it was deleted')
+        }
+      })
+      .catch(() => toast('Couldn’t open that canvas'))
+  }, [loaded])
+
   // Deep link (?task=…&file=…) from "Copy link": open that task and preview the file.
   const [linkedPreview, setLinkedPreview] = useState<string | undefined>()
   useEffect(() => {
@@ -500,12 +557,13 @@ function BoardApp({
   // ----- Keyboard shortcuts (listed in Settings) -----
   const shortcutRef = useRef<(e: KeyboardEvent) => void>(() => {})
   shortcutRef.current = (e) => {
-    if (modal || tour || draggingId || ownerOpen || ignoreShortcut(e)) return
+    if (modal || tour || draggingId || ownerOpen || openNote || ignoreShortcut(e)) return
     const k = e.key.length === 1 ? e.key.toLowerCase() : e.key
     if (k === 'n') newTask()
     else if (k === 't') goToday(screen === 'schedule' && viewMode === 'day' ? 'week' : viewMode)
     else if (k === 'b') setScreen('board')
     else if (k === 's') setScreen('schedule')
+    else if (k === 'e') setScreen('notes')
     else if (k === 'd' || k === 'w' || k === 'm') {
       if (k === 'd' && screen === 'schedule') return
       setDirection(0)
@@ -552,7 +610,9 @@ function BoardApp({
             screen={screen}
             onScreen={setScreen}
           />
-          {screen === 'board' ? (
+          {screen === 'notes' ? (
+            <NotesHome me={account.me} member={account.member} onOpen={showNote} createSignal={newCanvas} refreshSignal={notesChanged} />
+          ) : screen === 'board' ? (
             <Board
               board={board}
               visible={visible}
@@ -579,7 +639,7 @@ function BoardApp({
 
         <motion.button
           type="button"
-          aria-label="New task"
+          aria-label={screen === 'notes' ? 'New canvas' : 'New task'}
           data-tour="new"
           onClick={newTask}
           initial={{ scale: 0, opacity: 0 }}
@@ -651,6 +711,9 @@ function BoardApp({
         </Sheet>
         <AnimatePresence>
           {ownerOpen && <OwnerDashboard key="owner" onClose={() => setOwnerOpen(false)} />}
+        </AnimatePresence>
+        <AnimatePresence>
+          {openNote && <NoteCanvas key={openNote.id} note={openNote} me={account.me} member={account.member} onClose={closeNote} />}
         </AnimatePresence>
         <SelectionBar count={selected.size} disabled={selectedColumns} onMove={moveSelected} onClear={clearSelection} />
         <Cheer cheer={cheer} onDone={clearCheer} />

@@ -8,6 +8,7 @@ import { PICKER, fromYmd, toYmd } from '../lib/dates'
 import type { Range } from '../lib/range'
 
 export type SortMode = 'priority' | 'due'
+export type Screen = 'board' | 'schedule' | 'notes'
 const SORT_LABEL: Record<SortMode, string> = { priority: 'Priority', due: 'Due date' }
 const MODES: { id: ViewMode; label: string }[] = [
   { id: 'day', label: 'Day' },
@@ -60,8 +61,8 @@ interface Props {
   view: string
   onView: (id: string) => void
   /** Kanban board or schedule (Gantt) */
-  screen: 'board' | 'schedule'
-  onScreen: (s: 'board' | 'schedule') => void
+  screen: Screen
+  onScreen: (s: Screen) => void
 }
 
 export interface ViewOption {
@@ -137,6 +138,8 @@ export function Header({
       >
         {/* Board or schedule, then whose board — first row on phones */}
         <ScreenSwitch screen={screen} onScreen={onScreen} />
+        {screen !== 'notes' && (
+          <>
         <PersonSwitch views={views} view={view} onView={onView} />
 
         {/* Date stepper — full width row on phones */}
@@ -156,6 +159,8 @@ export function Header({
           <div className="md:order-3">
             <SortMenu sortMode={sortMode} onSort={onSort} />
           </div>
+        )}
+          </>
         )}
       </motion.div>
     </header>
@@ -661,11 +666,18 @@ const ScheduleIcon = () => (
   </svg>
 )
 
-/** Board ⇄ Schedule, an iOS-style segmented control with a sliding pill. */
-function ScreenSwitch({ screen, onScreen }: { screen: 'board' | 'schedule'; onScreen: (s: 'board' | 'schedule') => void }) {
+const NotesIcon = () => (
+  <svg viewBox="0 0 16 16" className="size-3.5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+    <path d="M3 2.5h7.5L13 5v8.5H3zM5.5 6.5h5M5.5 9h3.5" />
+  </svg>
+)
+
+/** Board ⇄ Schedule ⇄ Notes, an iOS-style segmented control with a sliding pill. */
+function ScreenSwitch({ screen, onScreen }: { screen: Screen; onScreen: (s: Screen) => void }) {
   const options = [
     { id: 'board' as const, label: 'Board', icon: <BoardIcon />, key: 'B' },
     { id: 'schedule' as const, label: 'Schedule', icon: <ScheduleIcon />, key: 'S' },
+    { id: 'notes' as const, label: 'Notes', icon: <NotesIcon />, key: 'E' },
   ]
   return (
     <div role="radiogroup" aria-label="Show tasks as" data-tour="screen" className="flex h-8 shrink-0 rounded-full bg-control p-0.5 shadow-[0_0_0_0.5px_var(--line)]">

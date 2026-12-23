@@ -176,3 +176,25 @@ export const cancelAddingAccount = () => setAdding(null)
 export function sessionChanged(event: AuthChangeEvent, session: Session | null) {
   if (adding && event === 'SIGNED_IN' && session && session.access_token !== adding.since) setAdding(null)
 }
+
+// ---------- Password reset link ----------
+// Opening the emailed reset link signs the person in for a moment so they can pick a new password.
+// Read the link before Supabase tidies the address bar (it does that right after starting).
+let recovering = /type=recovery/.test(location.hash) || /type=recovery/.test(location.search)
+const recoveringListeners = new Set<() => void>()
+
+export function setRecoveringPassword(v: boolean) {
+  if (recovering === v) return
+  recovering = v
+  recoveringListeners.forEach((l) => l())
+}
+
+export function useRecoveringPassword() {
+  return useSyncExternalStore(
+    (l) => {
+      recoveringListeners.add(l)
+      return () => recoveringListeners.delete(l)
+    },
+    () => recovering,
+  )
+}

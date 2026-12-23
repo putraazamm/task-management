@@ -114,6 +114,8 @@ export function OwnerDashboard({ onClose }: { onClose: () => void }) {
           </section>
         )}
 
+        <RecoveryCodes />
+
         {/* New company */}
         <div className="mt-8 flex items-center justify-between gap-3">
           <h2 className="text-[19px] font-semibold tracking-[-0.01em]">All companies</h2>
@@ -536,5 +538,149 @@ function Credentials({ title, email, password, onDone }: { title: string; email:
         </div>
       </div>
     </motion.div>
+  )
+}
+
+// ---------- Recovery codes: get back in without email ----------
+
+interface RecoveryStatus {
+  left: number
+  total: number
+  createdAt: string | null
+}
+
+async function recovery<T>(body: Record<string, unknown>, fallback: string): Promise<T> {
+  const { data, error } = await supabase.functions.invoke('owner-recovery', { body })
+  if (error) throw new Error(await functionError(error, fallback))
+  return data as T
+}
+
+/** One-time codes that reset the owner's password from the sign-in screen, no email needed. */
+function RecoveryCodes() {
+  const [status, setStatus] = useState<RecoveryStatus | null>(null)
+  const [codes, setCodes] = useState<string[] | null>(null)
+  const [confirming, setConfirming] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    recovery<RecoveryStatus>({ action: 'status' }, 'Couldn’t check your recovery codes.')
+      .then(setStatus)
+      .catch((err) => setError(err instanceof Error ? err.message : 'Couldn’t check your recovery codes.'))
+  }, [])
+
+  const generate = async () => {
+    setBusy(true)
+    setError('')
+    try {
+      const res = await recovery<{ codes: string[] }>({ action: 'generate' }, 'Couldn’t create recovery codes.')
+      setCodes(res.codes)
+      setStatus({ left: res.codes.length, total: res.codes.length, createdAt: new Date().toISOString() })
+      setConfirming(false)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Couldn’t create recovery codes.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const text = () =>
+    `Taskie owner recovery codes\n${location.origin}\nMade ${new Date().toLocaleDateString('en-GB')}\n\nEach code works once. On the sign-in screen: Forgot password? → Use a recovery code.\n\n${codes!.join('\n')}\n`
+
+  const download = () => {
+    const url = URL.createObjectURL(new Blob([text()], { type: 'text/plain' }))
+    const a = Object.assign(document.createElement('a'), { href: url, download: 'taskie-recovery-codes.txt' })
+    a.click()
+    URL.revokeObjectURL(url)
+  }
+
+  const none = status && status.total === 0
+  const low = status && status.total > 0 && status.left <= 2
+
+  return (
+    <section aria-label="Recovery codes" className="mt-6 rounded-2xl bg-[var(--card)] p-5 shadow-[var(--shadow-card)]">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0 flex-1">
+          <h2 className="text-[17px] font-semibold">Recovery codes</h2>
+          <p className="mt-1 max-w-[560px] text-[14px] text-ink-2">
+            If you forget your password, use one of these on the sign-in screen (Forgot password? → Use a recovery code). Each works once. Keep them somewhere safe, like a password manager.
+          </p>
+          <p
+            className={clsx(
+              'mt-2 text-[13px] font-medium',
+              none || low ? 'text-[var(--p-high)]' : 'text-[var(--p-low)]',
+            )}
+          >
+            {!status
+              ? error
+                ? ''
+                : 'Checking…'
+              : none
+                ? 'Not set up yet. Without codes, a forgotten owner password needs the Supabase dashboard.'
+                : `${status.left} of ${status.total} codes left${status.createdAt ? ` · made ${new Date(status.createdAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}` : ''}${low ? '. Make new ones soon.' : ''}`}
+          </p>
+        </div>
+        {!codes &&
+          (confirming ? (
+            <span className="flex items-center gap-3 text-[13px]">
+              <span className="text-ink-2">Your old codes stop working.</span>
+              <button type="button" disabled={busy} onClick={generate} className="font-medium text-[var(--p-high)] hover:underline">
+                {busy ? 'Making…' : 'Make new codes'}
+              </button>
+              <button type="button" onClick={() => setConfirming(false)} className="text-ink-2 hover:underline">
+                Cancel
+              </button>
+            </span>
+          ) : (
+            <button
+              type="button"
+              disabled={busy || !status}
+              onClick={() => (status && status.total > 0 ? setConfirming(true) : generate())}
+              className="h-10 shrink-0 rounded-xl bg-fab px-4 text-[14px] text-fab-ink transition-transform active:scale-[0.97] disabled:opacity-50"
+            >
+              {busy ? 'Making…' : status && status.total > 0 ? 'Make new codes' : 'Create codes'}
+            </button>
+          ))}
+      </div>
+      {error && <p className="mt-2 text-[13px] text-[var(--p-high)]">{error}</p>}
+
+      <AnimatePresence initial={false}>
+        {codes && (
+          <motion.div
+            initial={{ opacity: 0, height: 0 }}
+            animate={{ opacity: 1, height: 'auto' }}
+            exit={{ opacity: 0, height: 0 }}
+            transition={{ type: 'spring', bounce: 0, duration: 0.4 }}
+            className="overflow-hidden"
+          >
+            <div className="mt-4 rounded-xl bg-[color-mix(in_srgb,var(--p-medium)_12%,transparent)] p-4">
+              <p className="text-[13px] font-medium">Save these now. They won’t be shown again.</p>
+              <ol className="mt-3 grid grid-cols-2 gap-x-6 gap-y-1.5 font-mono text-[15px] tracking-wider select-all sm:grid-cols-5">
+                {codes.map((c) => (
+                  <li key={c} className="tabular-nums">
+                    {c}
+                  </li>
+                ))}
+              </ol>
+              <div className="mt-4 flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={async () => toast((await copyText(text())) ? 'Recovery codes copied' : 'Couldn’t copy')}
+                  className="rounded-full bg-fab px-3.5 py-1.5 text-[13px] text-fab-ink active:scale-95"
+                >
+                  Copy
+                </button>
+                <button type="button" onClick={download} className="rounded-full bg-control px-3.5 py-1.5 text-[13px] text-ink hover:bg-control-hover active:scale-95">
+                  Download .txt
+                </button>
+                <button type="button" onClick={() => setCodes(null)} className="rounded-full px-3.5 py-1.5 text-[13px] text-ink-2 hover:bg-control-hover">
+                  I’ve saved them
+                </button>
+              </div>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </section>
   )
 }

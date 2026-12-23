@@ -2,7 +2,7 @@
 export const SHORTCUTS: { label: string; keys: string[][] }[] = [
   { label: 'New task', keys: [['N']] },
   { label: 'Back to today', keys: [['T']] },
-  { label: 'Board / Schedule', keys: [['B'], ['S']] },
+  { label: 'Board / Schedule / Notes', keys: [['B'], ['S'], ['E']] },
   { label: 'Day / Week / Month view', keys: [['D'], ['W'], ['M']] },
   { label: 'Previous / next period', keys: [['←'], ['→']] },
   { label: 'Open the focused card', keys: [['Enter']] },

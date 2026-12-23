@@ -39,8 +39,8 @@ const ACCOUNTS_STEP: TourStep = {
 const SCHEDULE_STEP: TourStep = {
   id: 'screen',
   target: ['[data-tour="screen"]'],
-  title: 'Board or schedule',
-  body: 'Switch to Schedule to see tasks on a timeline. Drag a bar to move it, or drag its ends to change the dates. Turn on “Show on schedule” in a task to add it.',
+  title: 'Board, Schedule, Notes',
+  body: 'Schedule shows tasks on a timeline: drag a bar to move it. Notes is a free canvas for ideas, sketches and tables, private or shared with your department.',
 }
 
 const BOARD: TourDef = {
@@ -143,11 +143,32 @@ const SCHEDULE: TourDef = {
   id: 'schedule',
   place: 'board',
   partOf: 'board',
-  steps: () => [{ ...SCHEDULE_STEP, title: 'New: the schedule' }],
+  steps: () => [
+    {
+      ...SCHEDULE_STEP,
+      title: 'New: the schedule',
+      body: 'Switch to Schedule to see tasks on a timeline. Drag a bar to move it, or drag its ends to change the dates. Turn on “Show on schedule” in a task to add it.',
+    },
+  ],
+}
+
+/** Dec 2026: Notes canvases */
+const NOTES: TourDef = {
+  id: 'notes',
+  place: 'board',
+  partOf: 'board',
+  steps: () => [
+    {
+      ...SCHEDULE_STEP,
+      id: 'notes-new',
+      title: 'New: Notes',
+      body: 'Tap Notes for canvases like Arc’s Easel: write anywhere, add sticky notes, photos, drawings, shapes, arrows and tables. Share one with your department to work on it together.',
+    },
+  ],
 }
 
 /** Short "what's new" tours go here, each with `partOf`. */
-export const TOURS: TourDef[] = [BOARD, SETTINGS, ACCOUNTS, SCHEDULE]
+export const TOURS: TourDef[] = [BOARD, SETTINGS, ACCOUNTS, SCHEDULE, NOTES]
 
 export const fullTour = (place: TourPlace) => TOURS.find((t) => t.place === place && !t.partOf)!
 
