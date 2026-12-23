@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
 import clsx from 'clsx'
 import { getStroke } from 'perfect-freehand'
-import { imageUrl, type InkColor, type ItemData, type NoteItem, type StickyColor, type TextSize } from '../../lib/notes'
+import { imageUrl, type CellStyle, type InkColor, type ItemData, type NoteItem, type StickyColor, type TextSize } from '../../lib/notes'
 
 // ---------- palette ----------
 
@@ -28,6 +28,22 @@ export const STICKY_ORDER: StickyColor[] = ['yellow', 'pink', 'green', 'blue', '
 export const TEXT_PX: Record<TextSize, number> = { s: 14, m: 18, l: 28, xl: 44 }
 
 export const inkOf = (d: ItemData) => INK[(d.color as InkColor) ?? 'ink'] ?? INK.ink
+const textOf = (d: ItemData, fallback: string) => (d.textColor ? INK[d.textColor] : fallback)
+
+/** A cell range in a table, corners in any order */
+export interface CellRange {
+  a: [number, number]
+  b: [number, number]
+}
+export const inRange = (r: number, c: number, x?: CellRange | null) =>
+  !!x && r >= Math.min(x.a[0], x.b[0]) && r <= Math.max(x.a[0], x.b[0]) && c >= Math.min(x.a[1], x.b[1]) && c <= Math.max(x.a[1], x.b[1])
+/** Every "row,col" key in a range */
+export function rangeKeys(x: CellRange) {
+  const keys: string[] = []
+  for (let r = Math.min(x.a[0], x.b[0]); r <= Math.max(x.a[0], x.b[0]); r++)
+    for (let c = Math.min(x.a[1], x.b[1]); c <= Math.max(x.a[1], x.b[1]); c++) keys.push(`${r},${c}`)
+  return keys
+}
 export const stickyOf = (d: ItemData) => STICKY[(d.color as StickyColor) ?? 'yellow'] ?? STICKY.yellow
 
 // ---------- pen ----------
@@ -73,6 +89,8 @@ export interface ItemViewProps {
   readOnly: boolean
   /** Editing a table: which cell */
   cell: [number, number] | null
+  /** Cells highlighted for colouring */
+  range?: CellRange | null
   onCell: (cell: [number, number] | null) => void
   onText: (text: string) => void
   onRows: (rows: string[][]) => void
@@ -180,7 +198,7 @@ function TextItem({ item, editing, onText, onMeasure, onEndEdit }: ItemViewProps
 }
 
 function StickyItem({ item, editing, onText, onEndEdit }: ItemViewProps) {
-  const style = { fontSize: 17, lineHeight: 1.35, color: '#1d1d1f' }
+  const style = { fontSize: 17, lineHeight: 1.35, color: textOf(item.data, '#1d1d1f') }
   return (
     <div
       className="size-full overflow-hidden rounded-[6px] p-4 shadow-[0_1px_2px_rgba(0,0,0,0.12),0_6px_16px_rgba(0,0,0,0.10)]"
@@ -233,11 +251,13 @@ function PenItem({ item }: { item: NoteItem }) {
 
 function ShapeItem({ item, editing, onText, onEndEdit }: ItemViewProps) {
   const color = inkOf(item.data)
-  const fill = item.data.fill ? `color-mix(in srgb, ${color} 14%, transparent)` : 'transparent'
+  const fc = item.data.fillColor
+  const fill = fc === 'none' ? 'transparent' : fc ? STICKY[fc] : item.data.fill ? `color-mix(in srgb, ${color} 14%, transparent)` : 'transparent'
   const sw = 2.5
   const w = Math.max(item.w, 1)
   const h = Math.max(item.h, 1)
-  const style = { fontSize: 16, lineHeight: 1.3, color: 'var(--ink)' }
+  // On a pastel fill, default to dark words so they stay readable in dark mode too.
+  const style = { fontSize: 16, lineHeight: 1.3, color: textOf(item.data, fc && fc !== 'none' ? '#1d1d1f' : 'var(--ink)') }
   return (
     <div className="relative size-full">
       <svg className="absolute inset-0 overflow-visible" width={w} height={h} aria-hidden>
@@ -284,9 +304,21 @@ function ArrowItem({ item }: { item: NoteItem }) {
   )
 }
 
-function TableItem({ item, editing, readOnly, cell, onCell, onRows, onMeasure }: ItemViewProps) {
+function cellLook(st: CellStyle | undefined, header: boolean): React.CSSProperties {
+  const out: React.CSSProperties = {}
+  if (st?.fill) {
+    out.background = STICKY[st.fill]
+    out.color = '#1d1d1f'
+  } else if (header) out.background = 'color-mix(in srgb, var(--ink) 4%, transparent)'
+  if (st?.text) out.color = INK[st.text]
+  if (st?.border) out.boxShadow = `inset 0 0 0 1.5px ${INK[st.border]}`
+  return out
+}
+
+function TableItem({ item, editing, readOnly, cell, range, onCell, onRows, onMeasure }: ItemViewProps) {
   const rows = item.data.rows ?? [['']]
   const cols = rows[0]?.length ?? 1
+  const styles = item.data.cells ?? {}
   const ref = useMeasure(onMeasure, [JSON.stringify(rows), item.w, cell?.join()])
 
   const setCell = (r: number, c: number, v: string) => onRows(rows.map((row, ri) => (ri === r ? row.map((x, ci) => (ci === c ? v : x)) : row)))
@@ -314,6 +346,8 @@ function TableItem({ item, editing, readOnly, cell, onCell, onRows, onMeasure }:
         {rows.map((row, r) =>
           row.map((v, c) => {
             const active = editing && cell?.[0] === r && cell?.[1] === c
+            const picked = !active && inRange(r, c, range)
+            const look = cellLook(styles[`${r},${c}`], r === 0)
             return (
               <div
                 key={`${r}-${c}`}
@@ -332,13 +366,14 @@ function TableItem({ item, editing, readOnly, cell, onCell, onRows, onMeasure }:
                   onCell([r, c])
                 }}
                 className={clsx(
-                  'min-h-9 border-[var(--line)] px-2.5 py-2 text-[14px] leading-snug',
+                  'relative min-h-9 border-[var(--line)] px-2.5 py-2 text-[14px] leading-snug',
                   c > 0 && 'border-l',
                   r > 0 && 'border-t',
-                  r === 0 && 'bg-[color-mix(in_srgb,var(--ink)_4%,transparent)] font-semibold',
-                  active && 'shadow-[inset_0_0_0_2px_var(--accent)]',
+                  r === 0 && 'font-semibold',
                 )}
+                style={active ? { ...look, boxShadow: 'inset 0 0 0 2px var(--accent)' } : look}
               >
+                {picked && <span aria-hidden className="pointer-events-none absolute inset-0 bg-accent/15 shadow-[inset_0_0_0_1.5px_var(--accent)]" />}
                 {active ? (
                   <textarea
                     autoFocus

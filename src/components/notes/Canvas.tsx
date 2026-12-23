@@ -9,6 +9,7 @@ import {
   toItem,
   updateNote,
   uploadImage,
+  type ColorTarget,
   type InkColor,
   type ItemKind,
   type Note,
@@ -21,7 +22,7 @@ import {
 import type { Member } from '../../types'
 import { Avatar } from '../Avatar'
 import { copyText, toast } from '../Toaster'
-import { INK, INK_ORDER, ItemView, STICKY, STICKY_ORDER, boxOf, strokePath } from './items'
+import { INK, INK_ORDER, ItemView, STICKY, STICKY_ORDER, boxOf, rangeKeys, strokePath, type CellRange } from './items'
 
 // ---------- types & helpers ----------
 
@@ -38,7 +39,7 @@ interface Box {
   w: number
   h: number
 }
-type Handle = 'nw' | 'ne' | 'sw' | 'se' | 'e' | 'w' | 'start' | 'end'
+type Handle = 'nw' | 'ne' | 'sw' | 'se' | 'e' | 'w' | 'start' | 'end' | 'move'
 
 const MIN_Z = 0.1
 const MAX_Z = 4
@@ -109,6 +110,8 @@ export function NoteCanvas({
   const camRef = useRef(cam)
   const [editing, setEditing] = useState<string | null>(null)
   const [cell, setCell] = useState<[number, number] | null>(null)
+  /** Table cells picked for colouring: click, drag across, or Shift+click */
+  const [cellSel, setCellSel] = useState<(CellRange & { id: string }) | null>(null)
   const [dragging, setDragging] = useState(false)
   const [marquee, setMarquee] = useState<Box | null>(null)
   const [live, setLive] = useState<{ kind: 'pen'; points: [number, number, number][] } | { kind: 'shape' | 'arrow'; box: Box; from: [number, number]; to: [number, number] } | null>(null)
@@ -380,6 +383,7 @@ export function NoteCanvas({
     | { kind: 'marquee'; wx: number; wy: number; base: string[] }
     | { kind: 'pen'; points: [number, number, number][] }
     | { kind: 'create'; tool: 'shape' | 'arrow'; wx: number; wy: number }
+    | { kind: 'cells'; id: string }
   const gesture = useRef<Gesture | null>(null)
   const pointers = useRef(new Map<number, [number, number]>())
 
@@ -427,6 +431,15 @@ export function NoteCanvas({
       setCell(null)
     }
 
+    if (handle === 'move' && canEdit) {
+      // The grip above a selected table: move it (dragging inside picks cells).
+      const orig: Items = {}
+      selected.forEach((id) => itemsRef.current[id] && (orig[id] = itemsRef.current[id]))
+      selected.forEach((id) => busyIds.current.add(id))
+      setCellSel(null)
+      gesture.current = { kind: 'move', wx, wy, orig, moved: false, snapshot: itemsRef.current, touch }
+      return
+    }
     if (handle && canEdit) {
       const id = selected[0]
       const orig = itemsRef.current[id]
@@ -455,6 +468,15 @@ export function NoteCanvas({
     }
 
     // Select tool
+    // A table that's already selected: press on a cell to pick cells (drag across, Shift to extend).
+    const cellAttr = target.closest<HTMLElement>('[data-cell]')?.dataset.cell
+    if (itemId && cellAttr && canEdit && selected.length === 1 && selected[0] === itemId && itemsRef.current[itemId]?.kind === 'table') {
+      const [r, c] = cellAttr.split(',').map(Number) as [number, number]
+      if (e.shiftKey && cellSel?.id === itemId) setCellSel({ ...cellSel, b: [r, c] })
+      else setCellSel({ id: itemId, a: [r, c], b: [r, c] })
+      gesture.current = { kind: 'cells', id: itemId }
+      return
+    }
     if (itemId) {
       let sel = selected
       if (e.shiftKey || e.metaKey) {
@@ -526,6 +548,17 @@ export function NoteCanvas({
         to = [g.wx + Math.sign(wx - g.wx) * s, g.wy + Math.sign(wy - g.wy) * s]
       }
       setLive({ kind: g.tool, box: normBox(from[0], from[1], to[0], to[1]), from, to })
+      return
+    }
+    if (g.kind === 'cells') {
+      for (const el of document.elementsFromPoint(e.clientX, e.clientY)) {
+        const cellEl = el.closest<HTMLElement>('[data-cell]')
+        if (cellEl && cellEl.closest<HTMLElement>('[data-item-id]')?.dataset.itemId === g.id) {
+          const [r, c] = cellEl.dataset.cell!.split(',').map(Number) as [number, number]
+          setCellSel((cur) => (cur && cur.id === g.id && (cur.b[0] !== r || cur.b[1] !== c) ? { ...cur, b: [r, c] } : cur))
+          break
+        }
+      }
       return
     }
     if (g.kind === 'marquee') {
@@ -804,13 +837,20 @@ export function NoteCanvas({
     }
     if (e.shiftKey && k === '!') return zoomToFit()
     if (mod) return
+    if ((k === 'backspace' || k === 'delete') && cellSel && canEdit) {
+      // Picked cells: clear what's in them (the table stays).
+      e.preventDefault()
+      clearCells()
+      return
+    }
     if ((k === 'backspace' || k === 'delete') && sel.length && canEdit) {
       e.preventDefault()
       removeIds(sel)
       return
     }
     if (k === 'escape') {
-      if (sel.length) setSelected([])
+      if (cellSel) setCellSel(null)
+      else if (sel.length) setSelected([])
       else setTool('select')
       return
     }
@@ -845,6 +885,58 @@ export function NoteCanvas({
       removeEventListener('keyup', up)
     }
   }, [])
+
+  // ----- colours -----
+  /** Text, fill or border colour for the selection (or just the picked cells). */
+  const applyColor = (target: ColorTarget, color: InkColor | StickyColor | 'none') => {
+    const styleCells = (i: NoteItem, keys: string[]) => {
+      const cells = { ...(i.data.cells ?? {}) }
+      for (const k of keys) {
+        const st = { ...cells[k], [target]: color === 'none' ? undefined : color }
+        if (!st.fill && !st.text && !st.border) delete cells[k]
+        else cells[k] = st
+      }
+      return { data: { ...i.data, cells } }
+    }
+    if (cellSel) {
+      update(cellSel.id, (i) => styleCells(i, rangeKeys(cellSel)))
+      return
+    }
+    updateMany(selected, (i): Partial<NoteItem> => {
+      const d = i.data
+      switch (i.kind) {
+        case 'text':
+          return target === 'text' && color !== 'none' ? { data: { ...d, color } } : {}
+        case 'sticky':
+          if (target === 'fill' && color !== 'none' && STICKY_ORDER.includes(color as StickyColor)) return { data: { ...d, color } }
+          if (target === 'text' && color !== 'none') return { data: { ...d, textColor: color as InkColor } }
+          return {}
+        case 'shape':
+          if (target === 'border' && color !== 'none') return { data: { ...d, color } }
+          if (target === 'text' && color !== 'none') return { data: { ...d, textColor: color as InkColor } }
+          if (target === 'fill') return { data: { ...d, fill: color !== 'none', fillColor: color as StickyColor | 'none' } }
+          return {}
+        case 'pen':
+        case 'arrow':
+          return target === 'border' && color !== 'none' ? { data: { ...d, color } } : {}
+        case 'table': {
+          const rows = d.rows ?? [['']]
+          return styleCells(i, rows.flatMap((row, r) => row.map((_, c) => `${r},${c}`)))
+        }
+        default:
+          return {}
+      }
+    })
+  }
+  const clearCells = () => {
+    if (!cellSel) return
+    const keys = new Set(rangeKeys(cellSel))
+    update(cellSel.id, (i) => ({ data: { ...i.data, rows: (i.data.rows ?? []).map((row, r) => row.map((v, c) => (keys.has(`${r},${c}`) ? '' : v))) } }))
+  }
+  // Picked cells belong to one selected table that isn't being typed in.
+  useEffect(() => {
+    if (cellSel && (editing || selected.length !== 1 || selected[0] !== cellSel.id)) setCellSel(null)
+  }, [selected, editing])
 
   const duplicate = (ids: string[]) => {
     if (!ids.length) return
@@ -996,6 +1088,7 @@ export function NoteCanvas({
                     editing={editing === it.id}
                     readOnly={!canEdit}
                     cell={editing === it.id ? cell : null}
+                    range={cellSel?.id === it.id && editing !== it.id ? cellSel : null}
                     onCell={(c) => {
                       if (!c) {
                         setCell(null)
@@ -1088,11 +1181,10 @@ export function NoteCanvas({
             key="inspector"
             items={selItems}
             anchor={screenBox}
-            onInk={(c) => updateMany(selected, (i) => (i.kind === 'sticky' || i.kind === 'image' || i.kind === 'table' ? {} : { data: { ...i.data, color: c } }))}
-            onSticky={(c) => updateMany(selected, (i) => (i.kind === 'sticky' ? { data: { ...i.data, color: c } } : {}))}
+            cells={cellSel}
+            onColor={applyColor}
             onSize={(s) => updateMany(selected, (i) => (i.kind === 'text' ? { data: { ...i.data, size: s } } : {}))}
             onShape={(s) => updateMany(selected, (i) => (i.kind === 'shape' ? { data: { ...i.data, shape: s } } : {}))}
-            onFill={(f) => updateMany(selected, (i) => (i.kind === 'shape' ? { data: { ...i.data, fill: f } } : {}))}
             onStroke={(s) => updateMany(selected, (i) => (i.kind === 'pen' ? { data: { ...i.data, stroke: s } } : {}))}
             onTable={(op) =>
               single &&
@@ -1115,7 +1207,7 @@ export function NoteCanvas({
               updateMany(selected, () => ({ z: ++z }))
             }}
             onDuplicate={() => duplicate(selected)}
-            onDelete={() => removeIds(selected)}
+            onDelete={() => (cellSel ? clearCells() : removeIds(selected))}
           />
         )}
       </AnimatePresence>
@@ -1177,6 +1269,18 @@ function Handles({ item, cam, box }: { item: NoteItem; cam: Camera; box: Box }) 
     const side = 'pointer-events-auto absolute h-5 w-1.5 -translate-x-1/2 -translate-y-1/2 cursor-ew-resize rounded-full border border-accent bg-white shadow-[0_1px_3px_rgba(0,0,0,0.2)]'
     return (
       <>
+        {item.kind === 'table' && (
+          // Inside a selected table, dragging picks cells; this grip moves the table.
+          <span
+            data-handle="move"
+            title="Drag to move the table"
+            className="pointer-events-auto absolute -top-6 left-1/2 flex h-4 w-10 -translate-x-1/2 cursor-move items-center justify-center gap-[3px] rounded-full bg-accent shadow-[0_1px_3px_rgba(0,0,0,0.2)]"
+          >
+            {[0, 1, 2].map((k) => (
+              <span key={k} className="size-[3px] rounded-full bg-white" />
+            ))}
+          </span>
+        )}
         <span data-handle="w" className={side} style={{ left: 0, top: h / 2 }} />
         <span data-handle="e" className={side} style={{ left: w, top: h / 2 }} />
       </>
@@ -1448,7 +1552,7 @@ function Toolbar({
             className={clsx('relative grid size-10 shrink-0 place-items-center rounded-full transition-colors md:size-11', tool === t.id ? 'text-white' : 'text-ink-2 hover:text-ink')}
           >
             {tool === t.id && <motion.span layoutId="canvas-tool" className="absolute inset-0 rounded-full bg-accent" transition={{ type: 'spring', bounce: 0.2, duration: 0.35 }} />}
-            <motion.svg whileTap={{ scale: 0.85 }} viewBox="0 0 20 20" className="relative size-5" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden>
+            <motion.svg whileTap={{ scale: 0.85 }} viewBox="0 0 20 20" className="relative z-10 size-5" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden>
               {t.icon}
             </motion.svg>
           </button>
@@ -1493,15 +1597,39 @@ function Swatch({ color, active, label, onClick }: { color: string; active: bool
 
 type TableOp = 'row+' | 'row-' | 'col+' | 'col-'
 
+/** What a colour can be applied to for this selection. */
+function colorTargets(items: NoteItem[], cells: boolean): ColorTarget[] {
+  if (cells) return ['text', 'fill', 'border']
+  const t = new Set<ColorTarget>()
+  for (const i of items) {
+    if (i.kind === 'text') t.add('text')
+    if (i.kind === 'sticky') (t.add('fill'), t.add('text'))
+    if (i.kind === 'shape') (t.add('text'), t.add('fill'), t.add('border'))
+    if (i.kind === 'pen' || i.kind === 'arrow') t.add('border')
+    if (i.kind === 'table') (t.add('text'), t.add('fill'), t.add('border'))
+  }
+  return (['text', 'fill', 'border'] as ColorTarget[]).filter((x) => t.has(x))
+}
+
+/** The colour currently used for a target, to mark its swatch. */
+function currentColor(i: NoteItem | undefined, target: ColorTarget, cellKey?: string): string | undefined {
+  if (!i) return
+  if (i.kind === 'table') return i.data.cells?.[cellKey ?? '0,0']?.[target] ?? (target === 'fill' ? 'none' : 'ink')
+  if (target === 'text') return i.kind === 'text' ? (i.data.color ?? 'ink') : (i.data.textColor ?? 'ink')
+  if (target === 'fill') return i.kind === 'sticky' ? (i.data.color ?? 'yellow') : (i.data.fillColor ?? (i.data.fill ? 'tint' : 'none'))
+  return i.data.color ?? 'ink'
+}
+
+const TARGET_LABEL: Record<ColorTarget, string> = { text: 'Text', fill: 'Fill', border: 'Border' }
+
 /** Floating options for what's selected, just above it (or below when there's no room). */
 function Inspector({
   items,
   anchor,
-  onInk,
-  onSticky,
+  cells,
+  onColor,
   onSize,
   onShape,
-  onFill,
   onStroke,
   onTable,
   onFront,
@@ -1510,11 +1638,11 @@ function Inspector({
 }: {
   items: NoteItem[]
   anchor: Box
-  onInk: (c: InkColor) => void
-  onSticky: (c: StickyColor) => void
+  /** Picked table cells: colours go to just those */
+  cells: CellRange | null
+  onColor: (target: ColorTarget, color: InkColor | StickyColor | 'none') => void
   onSize: (s: TextSize) => void
   onShape: (s: ShapeKind) => void
-  onFill: (f: boolean) => void
   onStroke: (s: number) => void
   onTable: (op: TableOp) => void
   onFront: () => void
@@ -1523,8 +1651,21 @@ function Inspector({
 }) {
   const kinds = new Set(items.map((i) => i.kind))
   const first = items[0]
-  const hasInk = ['text', 'pen', 'shape', 'arrow'].some((k) => kinds.has(k as ItemKind))
-  const W = Math.min(innerWidth - 24, 460)
+  const targets = colorTargets(items, !!cells)
+  // Start on what you'd most likely change: paper for stickies and cells, line for shapes and pens.
+  const preferred: ColorTarget | undefined =
+    cells || kinds.has('sticky') || kinds.has('table') ? 'fill' : kinds.has('shape') || kinds.has('pen') || kinds.has('arrow') ? 'border' : targets[0]
+  const [target, setTarget] = useState<ColorTarget | undefined>(preferred)
+  const key = targets.join() + (cells ? 'cells' : '')
+  useEffect(() => setTarget(preferred), [key])
+  const t = target && targets.includes(target) ? target : targets[0]
+  const cellKey = cells ? `${Math.min(cells.a[0], cells.b[0])},${Math.min(cells.a[1], cells.b[1])}` : undefined
+  // Show the colour of the first selected thing that actually has this (a text box has no border).
+  const owner = t ? (items.find((i) => colorTargets([i], false).includes(t)) ?? first) : first
+  const now = t ? currentColor(owner, t, cellKey) : undefined
+  const stickyOnly = t === 'fill' && items.every((i) => i.kind === 'sticky') && !cells
+
+  const W = Math.min(innerWidth - 24, 720)
   const above = anchor.y > 130
   const left = Math.max(12, Math.min(innerWidth - W - 12, anchor.x + anchor.w / 2 - W / 2))
   const top = above ? anchor.y - 64 : anchor.y + anchor.h + 16
@@ -1539,10 +1680,36 @@ function Inspector({
       style={{ left, top, width: W, transformOrigin: above ? 'bottom center' : 'top center' }}
       className="pointer-events-none absolute z-10 flex justify-center"
     >
-      <div role="toolbar" aria-label="Selection options" className={clsx('pointer-events-auto flex max-w-full items-center gap-0.5 overflow-x-auto rounded-full px-1.5 py-1', glass)}>
-        {kinds.has('sticky') && STICKY_ORDER.map((c) => <Swatch key={c} color={STICKY[c]} active={first.kind === 'sticky' && first.data.color === c} label={`${c} note`} onClick={() => onSticky(c)} />)}
-        {hasInk && INK_ORDER.map((c) => <Swatch key={c} color={INK[c]} active={(first.data.color ?? 'ink') === c && first.kind !== 'sticky'} label={c === 'ink' ? 'black' : c} onClick={() => onInk(c)} />)}
-        {kinds.has('text') && (
+      <div role="toolbar" aria-label={cells ? 'Cell options' : 'Selection options'} className={clsx('pointer-events-auto flex max-w-full items-center gap-0.5 overflow-x-auto rounded-full px-1.5 py-1', glass)}>
+        {targets.length > 1 && (
+          <div role="radiogroup" aria-label="Colour of" className="mr-1 flex h-8 shrink-0 rounded-full bg-control p-0.5">
+            {targets.map((x) => (
+              <button
+                key={x}
+                type="button"
+                role="radio"
+                aria-checked={t === x}
+                onClick={() => setTarget(x)}
+                className={clsx('relative rounded-full px-2.5 text-[12px] font-medium transition-colors', t === x ? 'text-ink' : 'text-ink-2 hover:text-ink')}
+              >
+                {t === x && <motion.span layoutId="color-target" className="absolute inset-0 rounded-full bg-[var(--card)] shadow-[0_1px_2px_rgba(0,0,0,0.12)]" transition={{ type: 'spring', bounce: 0.2, duration: 0.3 }} />}
+                <span className="relative z-10">{TARGET_LABEL[x]}</span>
+              </button>
+            ))}
+          </div>
+        )}
+        {t &&
+          (t === 'fill' ? (
+            <>
+              {!stickyOnly && <NoneSwatch active={now === 'none'} onClick={() => onColor('fill', 'none')} />}
+              {STICKY_ORDER.map((c) => (
+                <Swatch key={c} color={STICKY[c]} active={now === c} label={`${c} fill`} onClick={() => onColor('fill', c)} />
+              ))}
+            </>
+          ) : (
+            INK_ORDER.map((c) => <Swatch key={c} color={INK[c]} active={now === c} label={`${c === 'ink' ? 'black' : c} ${t}`} onClick={() => onColor(t, c)} />)
+          ))}
+        {kinds.has('text') && !cells && (
           <>
             <Divider />
             {(['s', 'm', 'l', 'xl'] as TextSize[]).map((s) => (
@@ -1560,11 +1727,6 @@ function Inspector({
                 <ShapeGlyph shape={s} />
               </button>
             ))}
-            <button type="button" aria-label="Fill" aria-pressed={!!first.data.fill} onClick={() => onFill(!first.data.fill)} className={clsx(btn, first.data.fill && 'bg-control-hover text-ink')}>
-              <svg viewBox="0 0 16 16" className="size-4" aria-hidden>
-                <rect x="2.5" y="2.5" width="11" height="11" rx="3" fill={first.data.fill ? 'currentColor' : 'none'} fillOpacity={0.35} stroke="currentColor" strokeWidth="1.5" />
-              </svg>
-            </button>
           </>
         )}
         {kinds.has('pen') && (
@@ -1577,7 +1739,7 @@ function Inspector({
             ))}
           </>
         )}
-        {items.length === 1 && first.kind === 'table' && (
+        {items.length === 1 && first.kind === 'table' && !cells && (
           <>
             <Divider />
             {(
@@ -1594,26 +1756,46 @@ function Inspector({
             ))}
           </>
         )}
-        <Divider />
-        <button type="button" aria-label="Bring to front" title="Bring to front" onClick={onFront} className={btn}>
-          <svg viewBox="0 0 16 16" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" aria-hidden>
-            <rect x="5.5" y="5.5" width="8" height="8" rx="1.5" fill="currentColor" fillOpacity={0.25} />
-            <path d="M10.5 3.5V3A.5.5 0 0 0 10 2.5H3A.5.5 0 0 0 2.5 3v7a.5.5 0 0 0 .5.5h.5" />
-          </svg>
-        </button>
-        <button type="button" aria-label="Duplicate" title="Duplicate (⌘D)" onClick={onDuplicate} className={btn}>
-          <svg viewBox="0 0 16 16" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden>
-            <rect x="5" y="5" width="8.5" height="8.5" rx="2" />
-            <path d="M11 3.2A1.5 1.5 0 0 0 9.6 2.5H4A1.5 1.5 0 0 0 2.5 4v5.6A1.5 1.5 0 0 0 3.2 11" />
-          </svg>
-        </button>
-        <button type="button" aria-label="Delete" title="Delete (⌫)" onClick={onDelete} className={clsx(btn, 'hover:text-[var(--p-high)]')}>
+        {!cells && (
+          <>
+            <Divider />
+            <button type="button" aria-label="Bring to front" title="Bring to front" onClick={onFront} className={btn}>
+              <svg viewBox="0 0 16 16" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" aria-hidden>
+                <rect x="5.5" y="5.5" width="8" height="8" rx="1.5" fill="currentColor" fillOpacity={0.25} />
+                <path d="M10.5 3.5V3A.5.5 0 0 0 10 2.5H3A.5.5 0 0 0 2.5 3v7a.5.5 0 0 0 .5.5h.5" />
+              </svg>
+            </button>
+            <button type="button" aria-label="Duplicate" title="Duplicate (⌘D)" onClick={onDuplicate} className={btn}>
+              <svg viewBox="0 0 16 16" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden>
+                <rect x="5" y="5" width="8.5" height="8.5" rx="2" />
+                <path d="M11 3.2A1.5 1.5 0 0 0 9.6 2.5H4A1.5 1.5 0 0 0 2.5 4v5.6A1.5 1.5 0 0 0 3.2 11" />
+              </svg>
+            </button>
+          </>
+        )}
+        <button type="button" aria-label={cells ? 'Clear cells' : 'Delete'} title={cells ? 'Clear cells (⌫)' : 'Delete (⌫)'} onClick={onDelete} className={clsx(btn, 'hover:text-[var(--p-high)]')}>
           <svg viewBox="0 0 16 16" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden>
             <path d="M3 4.5h10M6.5 4.5V3a.5.5 0 0 1 .5-.5h2a.5.5 0 0 1 .5.5v1.5M4.5 4.5l.6 8.5a1 1 0 0 0 1 .9h3.8a1 1 0 0 0 1-.9l.6-8.5" />
           </svg>
         </button>
       </div>
     </motion.div>
+  )
+}
+
+/** "No fill" swatch: white with a red slash */
+function NoneSwatch({ active, onClick }: { active: boolean; onClick: () => void }) {
+  return (
+    <button type="button" aria-label="No fill" aria-pressed={active} onClick={onClick} className="grid size-8 place-items-center rounded-full">
+      <motion.span
+        animate={{ scale: active ? 1 : 0.78 }}
+        transition={{ type: 'spring', bounce: 0.45, duration: 0.35 }}
+        className="relative size-6 overflow-hidden rounded-full bg-white shadow-[inset_0_0_0_1px_rgba(0,0,0,0.15)]"
+        style={{ boxShadow: active ? '0 0 0 2px var(--sheet), 0 0 0 4px var(--ink-3)' : undefined }}
+      >
+        <span className="absolute top-1/2 left-1/2 h-[1.5px] w-[130%] -translate-x-1/2 -translate-y-1/2 -rotate-45 bg-[#ff3b30]" />
+      </motion.span>
+    </button>
   )
 }
 
