@@ -8,6 +8,7 @@ import { useAccount } from '../lib/account'
 import { hostOf, normalizeUrl } from '../lib/links'
 import { LinkIcon, PRIORITY_COLOR, PaperclipIcon, TagChip } from './TaskCard'
 import { DateField } from './DatePicker'
+import { useListKeys } from '../lib/useListKeys'
 import { addDaysYmd, formatSpan, plural, spanDays, toYmd } from '../lib/dates'
 
 const TAG_COLORS: TagColor[] = ['yellow', 'cyan', 'pink', 'green', 'purple', 'orange']
@@ -63,6 +64,8 @@ export function TaskForm({
 }: Props) {
   const [title, setTitle] = useState(initial?.title ?? '')
   const [description, setDescription] = useState(initial?.description ?? '')
+  const descRef = useRef<HTMLTextAreaElement>(null)
+  const descListKeys = useListKeys(descRef, description, setDescription)
   const { me, members, isAdmin, departments } = useAccount()
   const [assigneeId, setAssigneeId] = useState(initial?.assigneeId ?? defaultAssigneeId ?? me.id)
   const [departmentId, setDepartmentId] = useState(
@@ -234,10 +237,12 @@ export function TaskForm({
           {(id) => (
             <textarea
               id={id}
+              ref={descRef}
               rows={3}
               value={description}
               onChange={(e) => setDescription(e.target.value)}
-              placeholder="Add details"
+              onKeyDown={descListKeys}
+              placeholder="Add details (* or 1. then space for a list)"
               className={clsx(inputCls, 'resize-none')}
             />
           )}

@@ -1,6 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
 import clsx from 'clsx'
 import { getStroke } from 'perfect-freehand'
+import { RichEdit, RichText } from './RichText'
+import { FONT_STACK, type Mark } from '../../lib/rich'
 import { imageUrl, type CellStyle, type InkColor, type ItemData, type NoteItem, type StickyColor, type TextSize } from '../../lib/notes'
 
 // ---------- palette ----------
@@ -29,6 +31,7 @@ export const TEXT_PX: Record<TextSize, number> = { s: 14, m: 18, l: 28, xl: 44 }
 
 export const inkOf = (d: ItemData) => INK[(d.color as InkColor) ?? 'ink'] ?? INK.ink
 const textOf = (d: ItemData, fallback: string) => (d.textColor ? INK[d.textColor] : fallback)
+const fontOf = (d: ItemData) => (d.font ? FONT_STACK[d.font] : undefined)
 
 /** A cell range in a table, corners in any order */
 export interface CellRange {
@@ -92,7 +95,7 @@ export interface ItemViewProps {
   /** Cells highlighted for colouring */
   range?: CellRange | null
   onCell: (cell: [number, number] | null) => void
-  onText: (text: string) => void
+  onText: (text: string, marks: Mark[]) => void
   onRows: (rows: string[][]) => void
   /** Text and tables grow with their content */
   onMeasure: (h: number) => void
@@ -133,83 +136,39 @@ function useMeasure(onMeasure: (h: number) => void, deps: unknown[]) {
   return ref
 }
 
-function EditArea({
-  value,
-  onChange,
-  onEnd,
-  className,
-  style,
-}: {
-  value: string
-  onChange: (v: string) => void
-  onEnd: () => void
-  className?: string
-  style?: React.CSSProperties
-}) {
-  const ref = useRef<HTMLTextAreaElement>(null)
-  useLayoutEffect(() => {
-    const el = ref.current
-    if (!el) return
-    el.focus({ preventScroll: true })
-    el.setSelectionRange(el.value.length, el.value.length)
-  }, [])
-  useLayoutEffect(() => {
-    const el = ref.current
-    if (!el) return
-    el.style.height = '0px'
-    el.style.height = `${el.scrollHeight}px`
-  }, [value])
-  return (
-    <textarea
-      ref={ref}
-      value={value}
-      onChange={(e) => onChange(e.target.value)}
-      onBlur={onEnd}
-      onKeyDown={(e) => {
-        e.stopPropagation()
-        if (e.key === 'Escape') {
-          e.preventDefault()
-          ref.current?.blur()
-        }
-      }}
-      onPointerDown={(e) => e.stopPropagation()}
-      spellCheck
-      className={clsx('block w-full resize-none overflow-hidden bg-transparent outline-none', className)}
-      style={style}
-    />
-  )
-}
-
 function TextItem({ item, editing, onText, onMeasure, onEndEdit }: ItemViewProps) {
   const size = TEXT_PX[item.data.size ?? 'm']
-  const style = { fontSize: size, lineHeight: 1.3, color: inkOf(item.data), fontWeight: size >= 28 ? 650 : 450, letterSpacing: size >= 28 ? '-0.02em' : undefined }
-  const ref = useMeasure(onMeasure, [item.data.text, item.data.size, item.w, editing])
+  const style = {
+    fontSize: size,
+    lineHeight: 1.3,
+    color: inkOf(item.data),
+    fontWeight: size >= 28 ? 650 : 450,
+    letterSpacing: size >= 28 && item.data.font !== 'mono' ? '-0.02em' : undefined,
+    fontFamily: fontOf(item.data),
+  }
+  const ref = useMeasure(onMeasure, [item.data.text, item.data.size, item.data.font, item.w, editing])
   return (
     <div ref={ref} className="px-1 py-0.5">
       {editing ? (
-        <EditArea value={item.data.text ?? ''} onChange={onText} onEnd={onEndEdit} style={style} className="placeholder:text-ink-3" />
+        <RichEdit text={item.data.text ?? ''} marks={item.data.marks} onChange={onText} onEnd={onEndEdit} style={style} />
       ) : (
-        <p className="break-words whitespace-pre-wrap" style={style}>
-          {item.data.text || <span className="text-ink-3">Text</span>}
-        </p>
+        <RichText text={item.data.text ?? ''} marks={item.data.marks} style={style} placeholder="Text" />
       )}
     </div>
   )
 }
 
 function StickyItem({ item, editing, onText, onEndEdit }: ItemViewProps) {
-  const style = { fontSize: 17, lineHeight: 1.35, color: textOf(item.data, '#1d1d1f') }
+  const style = { fontSize: 17, lineHeight: 1.35, color: textOf(item.data, '#1d1d1f'), fontFamily: fontOf(item.data) }
   return (
     <div
       className="size-full overflow-hidden rounded-[6px] p-4 shadow-[0_1px_2px_rgba(0,0,0,0.12),0_6px_16px_rgba(0,0,0,0.10)]"
       style={{ background: stickyOf(item.data) }}
     >
       {editing ? (
-        <EditArea value={item.data.text ?? ''} onChange={onText} onEnd={onEndEdit} style={style} />
+        <RichEdit text={item.data.text ?? ''} marks={item.data.marks} onChange={onText} onEnd={onEndEdit} style={style} />
       ) : (
-        <p className="break-words whitespace-pre-wrap" style={style}>
-          {item.data.text}
-        </p>
+        <RichText text={item.data.text ?? ''} marks={item.data.marks} style={style} />
       )}
     </div>
   )
@@ -257,7 +216,7 @@ function ShapeItem({ item, editing, onText, onEndEdit }: ItemViewProps) {
   const w = Math.max(item.w, 1)
   const h = Math.max(item.h, 1)
   // On a pastel fill, default to dark words so they stay readable in dark mode too.
-  const style = { fontSize: 16, lineHeight: 1.3, color: textOf(item.data, fc && fc !== 'none' ? '#1d1d1f' : 'var(--ink)') }
+  const style = { fontSize: 16, lineHeight: 1.3, color: textOf(item.data, fc && fc !== 'none' ? '#1d1d1f' : 'var(--ink)'), fontFamily: fontOf(item.data) }
   return (
     <div className="relative size-full">
       <svg className="absolute inset-0 overflow-visible" width={w} height={h} aria-hidden>
@@ -271,11 +230,9 @@ function ShapeItem({ item, editing, onText, onEndEdit }: ItemViewProps) {
       </svg>
       <div className="absolute inset-0 grid place-items-center p-3 text-center">
         {editing ? (
-          <EditArea value={item.data.text ?? ''} onChange={onText} onEnd={onEndEdit} style={style} className="text-center" />
+          <RichEdit text={item.data.text ?? ''} marks={item.data.marks} onChange={onText} onEnd={onEndEdit} style={style} className="text-center" />
         ) : (
-          <p className="break-words whitespace-pre-wrap" style={style}>
-            {item.data.text}
-          </p>
+          <RichText text={item.data.text ?? ''} marks={item.data.marks} style={style} />
         )}
       </div>
     </div>
@@ -341,7 +298,7 @@ function TableItem({ item, editing, readOnly, cell, range, onCell, onRows, onMea
   }
 
   return (
-    <div ref={ref} className="overflow-hidden rounded-[10px] bg-[var(--card)] shadow-[0_0_0_1px_var(--line),0_4px_14px_rgba(0,0,0,0.06)]">
+    <div ref={ref} className="overflow-hidden rounded-[10px] bg-[var(--card)] shadow-[0_0_0_1px_var(--line),0_4px_14px_rgba(0,0,0,0.06)]" style={{ fontFamily: fontOf(item.data) }}>
       <div className="grid" style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}>
         {rows.map((row, r) =>
           row.map((v, c) => {

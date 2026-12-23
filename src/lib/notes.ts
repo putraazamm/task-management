@@ -1,4 +1,5 @@
 import { supabase } from './supabase'
+import type { FontKind, Mark } from './rich'
 
 /** Who else sees a canvas: nobody, the owner's department (view), or the department (edit together). */
 export type Sharing = 'private' | 'view' | 'edit'
@@ -54,6 +55,10 @@ export interface ItemData {
   rows?: string[][]
   /** table: per-cell colours, keyed "row,col" */
   cells?: Record<string, CellStyle>
+  /** text / sticky / shape: bold, italic, underline ranges over `text` (see lib/rich.ts) */
+  marks?: Mark[]
+  /** text / sticky / shape / table: typeface */
+  font?: FontKind
 }
 
 /** One thing on a canvas, in canvas units (1 = 1px at 100% zoom). */

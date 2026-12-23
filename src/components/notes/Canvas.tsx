@@ -22,6 +22,8 @@ import {
 import type { Member } from '../../types'
 import { Avatar } from '../Avatar'
 import { copyText, toast } from '../Toaster'
+import { listStyleOf, setListStyle, type ListStyle } from '../../lib/lists'
+import { FONT_STACK, allHave, remapMarks, toggleAll, type Flag, type FontKind } from '../../lib/rich'
 import { INK, INK_ORDER, ItemView, STICKY, STICKY_ORDER, boxOf, rangeKeys, strokePath, type CellRange } from './items'
 
 // ---------- types & helpers ----------
@@ -1101,7 +1103,7 @@ export function NoteCanvas({
                       setEditing(it.id)
                       setCell(c)
                     }}
-                    onText={(text) => update(it.id, (i) => ({ data: { ...i.data, text } }), false)}
+                    onText={(text, marks) => update(it.id, (i) => ({ data: { ...i.data, text, marks } }), false)}
                     onRows={(rows) => update(it.id, (i) => ({ data: { ...i.data, rows } }), false)}
                     onMeasure={(h) => {
                       const cur = itemsRef.current[it.id]
@@ -1184,6 +1186,26 @@ export function NoteCanvas({
             cells={cellSel}
             onColor={applyColor}
             onSize={(s) => updateMany(selected, (i) => (i.kind === 'text' ? { data: { ...i.data, size: s } } : {}))}
+            onList={(l) =>
+              updateMany(selected, (i) => {
+                if (i.kind !== 'text' && i.kind !== 'sticky' && i.kind !== 'shape') return {}
+                const old = i.data.text ?? ''
+                const text = setListStyle(old, l)
+                return { data: { ...i.data, text, marks: remapMarks(old, text, i.data.marks) } }
+              })
+            }
+            onFont={(f) => updateMany(selected, (i) => (['text', 'sticky', 'shape', 'table'].includes(i.kind) ? { data: { ...i.data, font: f === 'sans' ? undefined : f } } : {}))}
+            onFlag={(f) => {
+              // All selected boxes follow the first: bold all of them, or un-bold all of them.
+              const first = selItems.find((i) => i.kind === 'text' || i.kind === 'sticky' || i.kind === 'shape')
+              const on = !(first && allHave(first.data.text ?? '', first.data.marks, f))
+              updateMany(selected, (i) => {
+                if (i.kind !== 'text' && i.kind !== 'sticky' && i.kind !== 'shape') return {}
+                const t = i.data.text ?? ''
+                const has = allHave(t, i.data.marks, f)
+                return has === on ? {} : { data: { ...i.data, marks: toggleAll(t, i.data.marks, f) } }
+              })
+            }}
             onShape={(s) => updateMany(selected, (i) => (i.kind === 'shape' ? { data: { ...i.data, shape: s } } : {}))}
             onStroke={(s) => updateMany(selected, (i) => (i.kind === 'pen' ? { data: { ...i.data, stroke: s } } : {}))}
             onTable={(op) =>
@@ -1622,6 +1644,36 @@ function currentColor(i: NoteItem | undefined, target: ColorTarget, cellKey?: st
 
 const TARGET_LABEL: Record<ColorTarget, string> = { text: 'Text', fill: 'Fill', border: 'Border' }
 
+const LIST_BUTTONS: [ListStyle, string, ReactNode][] = [
+  [
+    'bullet',
+    'Bulleted list',
+    <svg key="b" viewBox="0 0 16 16" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden>
+      <circle cx="3" cy="4.5" r="1" fill="currentColor" stroke="none" />
+      <circle cx="3" cy="8" r="1" fill="currentColor" stroke="none" />
+      <circle cx="3" cy="11.5" r="1" fill="currentColor" stroke="none" />
+      <path d="M6 4.5h8M6 8h8M6 11.5h8" />
+    </svg>,
+  ],
+  [
+    'number',
+    'Numbered list',
+    <svg key="n" viewBox="0 0 16 16" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden>
+      <text x="1" y="6.2" fontSize="5" fill="currentColor" stroke="none" fontWeight="700">1</text>
+      <text x="1" y="13" fontSize="5" fill="currentColor" stroke="none" fontWeight="700">2</text>
+      <path d="M6 4.5h8M6 11.5h8" />
+    </svg>,
+  ],
+  [
+    'none',
+    'No list',
+    <svg key="x" viewBox="0 0 16 16" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden>
+      <path d="M3 4.5h10M3 8h10M3 11.5h6" />
+      <path d="m11 10 3 3m0-3-3 3" />
+    </svg>,
+  ],
+]
+
 /** Floating options for what's selected, just above it (or below when there's no room). */
 function Inspector({
   items,
@@ -1629,6 +1681,9 @@ function Inspector({
   cells,
   onColor,
   onSize,
+  onList,
+  onFont,
+  onFlag,
   onShape,
   onStroke,
   onTable,
@@ -1642,6 +1697,9 @@ function Inspector({
   cells: CellRange | null
   onColor: (target: ColorTarget, color: InkColor | StickyColor | 'none') => void
   onSize: (s: TextSize) => void
+  onList: (l: ListStyle) => void
+  onFont: (f: FontKind) => void
+  onFlag: (f: Flag) => void
   onShape: (s: ShapeKind) => void
   onStroke: (s: number) => void
   onTable: (op: TableOp) => void
@@ -1663,9 +1721,13 @@ function Inspector({
   // Show the colour of the first selected thing that actually has this (a text box has no border).
   const owner = t ? (items.find((i) => colorTargets([i], false).includes(t)) ?? first) : first
   const now = t ? currentColor(owner, t, cellKey) : undefined
+  const textItem = items.find((i) => i.kind === 'text' || i.kind === 'sticky' || i.kind === 'shape')
+  const fontNow: FontKind = (items.find((i) => ['text', 'sticky', 'shape', 'table'].includes(i.kind))?.data.font as FontKind) ?? 'sans'
+  const flagsNow = textItem ? (['b', 'i', 'u'] as Flag[]).filter((f) => allHave(textItem.data.text ?? '', textItem.data.marks, f)) : []
+  const listNow = listStyleOf(items.find((i) => i.kind === 'text' || i.kind === 'sticky' || i.kind === 'shape')?.data.text ?? '')
   const stickyOnly = t === 'fill' && items.every((i) => i.kind === 'sticky') && !cells
 
-  const W = Math.min(innerWidth - 24, 720)
+  const W = Math.min(innerWidth - 24, 900)
   const above = anchor.y > 130
   const left = Math.max(12, Math.min(innerWidth - W - 12, anchor.x + anchor.w / 2 - W / 2))
   const top = above ? anchor.y - 64 : anchor.y + anchor.h + 16
@@ -1717,6 +1779,62 @@ function Inspector({
                 {s.toUpperCase()}
               </button>
             ))}
+          </>
+        )}
+        {!cells && (kinds.has('text') || kinds.has('sticky') || kinds.has('shape') || kinds.has('table')) && (
+          <>
+            <Divider />
+            <div role="radiogroup" aria-label="Font" className="flex h-8 shrink-0 rounded-full bg-control p-0.5">
+              {(['sans', 'serif', 'mono'] as FontKind[]).map((f) => (
+                <button
+                  key={f}
+                  type="button"
+                  role="radio"
+                  aria-checked={fontNow === f}
+                  aria-label={f === 'sans' ? 'Sans serif' : f === 'serif' ? 'Serif' : 'Monospace'}
+                  title={f === 'sans' ? 'Sans serif' : f === 'serif' ? 'Serif' : 'Monospace'}
+                  onClick={() => onFont(f)}
+                  className={clsx('relative rounded-full px-2.5 text-[13px] transition-colors', fontNow === f ? 'text-ink' : 'text-ink-2 hover:text-ink')}
+                >
+                  {fontNow === f && <motion.span layoutId="font-pill" className="absolute inset-0 rounded-full bg-[var(--card)] shadow-[0_1px_2px_rgba(0,0,0,0.12)]" transition={{ type: 'spring', bounce: 0.2, duration: 0.3 }} />}
+                  <span className="relative z-10" style={{ fontFamily: FONT_STACK[f] }}>
+                    {f === 'mono' ? '{ }' : 'Aa'}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </>
+        )}
+        {!cells && (kinds.has('text') || kinds.has('sticky') || kinds.has('shape')) && (
+          <>
+            {(
+              [
+                ['b', 'Bold (⌘B)', <span key="b" className="text-[14px] font-bold">B</span>],
+                ['i', 'Italic (⌘I)', <span key="i" className="font-serif text-[15px] italic">I</span>],
+                ['u', 'Underline (⌘U)', <span key="u" className="text-[14px] underline underline-offset-2">U</span>],
+              ] as [Flag, string, ReactNode][]
+            ).map(([f, label, glyph]) => (
+              <button key={f} type="button" aria-label={label} aria-pressed={flagsNow.includes(f)} title={label} onClick={() => onFlag(f)} className={clsx(btn, flagsNow.includes(f) && 'bg-control-hover text-ink')}>
+                {glyph}
+              </button>
+            ))}
+            <Divider />
+            {LIST_BUTTONS.map(([style, label, icon]) => {
+              const on = listNow === style
+              return (
+                <button
+                  key={style}
+                  type="button"
+                  aria-label={label}
+                  aria-pressed={on}
+                  title={label}
+                  onClick={() => onList(on && style !== 'none' ? 'none' : style)}
+                  className={clsx(btn, on && style !== 'none' && 'bg-control-hover text-ink')}
+                >
+                  {icon}
+                </button>
+              )
+            })}
           </>
         )}
         {kinds.has('shape') && (
