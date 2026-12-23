@@ -19,10 +19,24 @@ export type InkColor = 'ink' | 'blue' | 'red' | 'green' | 'orange' | 'purple'
 export type StickyColor = 'yellow' | 'pink' | 'green' | 'blue' | 'purple' | 'orange'
 export type TextSize = 's' | 'm' | 'l' | 'xl'
 export type ShapeKind = 'rect' | 'ellipse' | 'diamond'
+/** What a colour applies to */
+export type ColorTarget = 'text' | 'fill' | 'border'
+
+/** Colours of one table cell */
+export interface CellStyle {
+  fill?: StickyColor
+  text?: InkColor
+  border?: InkColor
+}
 
 export interface ItemData {
   text?: string
+  /** text: its colour · sticky: paper colour · shape / pen / arrow: line colour */
   color?: InkColor | StickyColor
+  /** sticky and shape: colour of the words */
+  textColor?: InkColor
+  /** shape: background ('none', or a pastel); unset → a light tint of the line colour when `fill` */
+  fillColor?: StickyColor | 'none'
   size?: TextSize
   /** image: storage path and width / height */
   path?: string
@@ -38,6 +52,8 @@ export interface ItemData {
   dy?: number
   /** table */
   rows?: string[][]
+  /** table: per-cell colours, keyed "row,col" */
+  cells?: Record<string, CellStyle>
 }
 
 /** One thing on a canvas, in canvas units (1 = 1px at 100% zoom). */

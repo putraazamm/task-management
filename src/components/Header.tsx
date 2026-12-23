@@ -130,14 +130,22 @@ export function Header({
         </div>
       </motion.div>
 
+      {/* Board / Schedule / Notes: always in the same place (top right; own row on phones), so it never jumps */}
+      <motion.div
+        initial={{ opacity: 0, y: -6 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ type: 'spring', stiffness: 300, damping: 30, delay: 0.03 }}
+        className="w-full md:w-auto"
+      >
+        <ScreenSwitch screen={screen} onScreen={onScreen} />
+      </motion.div>
+
       <motion.div
         initial={{ opacity: 0, y: -6 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ type: 'spring', stiffness: 300, damping: 30, delay: 0.05 }}
-        className="flex w-full flex-wrap items-center gap-2 md:w-auto md:justify-end md:gap-3 xl:flex-nowrap"
+        className={clsx('flex w-full flex-wrap items-center gap-2 md:gap-3 xl:flex-nowrap', screen === 'notes' && 'hidden')}
       >
-        {/* Board or schedule, then whose board — first row on phones */}
-        <ScreenSwitch screen={screen} onScreen={onScreen} />
         {screen !== 'notes' && (
           <>
         <PersonSwitch views={views} view={view} onView={onView} />
@@ -376,7 +384,7 @@ function ModeSwitch({ mode, onMode, modes }: { mode: ViewMode; onMode: (m: ViewM
               transition={{ type: 'spring', stiffness: 500, damping: 38 }}
             />
           )}
-          <span className="relative">{m.label}</span>
+          <span className="relative z-10">{m.label}</span>
         </button>
       ))}
     </div>
@@ -680,7 +688,7 @@ function ScreenSwitch({ screen, onScreen }: { screen: Screen; onScreen: (s: Scre
     { id: 'notes' as const, label: 'Notes', icon: <NotesIcon />, key: 'E' },
   ]
   return (
-    <div role="radiogroup" aria-label="Show tasks as" data-tour="screen" className="flex h-8 shrink-0 rounded-full bg-control p-0.5 shadow-[0_0_0_0.5px_var(--line)]">
+    <div role="radiogroup" aria-label="Show" data-tour="screen" className="flex h-9 w-full shrink-0 rounded-full bg-control p-0.5 shadow-[0_0_0_0.5px_var(--line)] md:h-8 md:w-auto">
       {options.map((o) => (
         <button
           key={o.id}
@@ -690,7 +698,7 @@ function ScreenSwitch({ screen, onScreen }: { screen: Screen; onScreen: (s: Scre
           title={`${o.label} (${o.key})`}
           onClick={() => onScreen(o.id)}
           className={clsx(
-            'relative flex items-center gap-1.5 rounded-full px-3 text-[13px] transition-colors duration-200',
+            'relative flex flex-1 items-center justify-center gap-1.5 rounded-full px-3 text-[13px] transition-colors duration-200 md:flex-none',
             screen === o.id ? 'text-ink' : 'text-ink-2 hover:text-ink',
           )}
         >
@@ -701,8 +709,8 @@ function ScreenSwitch({ screen, onScreen }: { screen: Screen; onScreen: (s: Scre
               transition={{ type: 'spring', bounce: 0, duration: 0.35 }}
             />
           )}
-          <span className="relative">{o.icon}</span>
-          <span className="relative">{o.label}</span>
+          <span className="relative z-10">{o.icon}</span>
+          <span className="relative z-10">{o.label}</span>
         </button>
       ))}
     </div>
