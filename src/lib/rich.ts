@@ -189,5 +189,28 @@ export type FontKind = 'sans' | 'serif' | 'mono'
 export const FONT_STACK: Record<FontKind, string> = {
   sans: 'var(--font-sans)',
   serif: '"New York", ui-serif, Georgia, "Times New Roman", serif',
-  mono: 'ui-monospace, "SF Mono", Menlo, Consolas, monospace',
+  // Fira Code draws programming ligatures: -> => != == <= >= … as single symbols.
+  // The characters stay as typed (copy, search and code all see "->").
+  mono: '"Fira Code", ui-monospace, "SF Mono", Menlo, Consolas, monospace',
+}
+
+let monoRequested = false
+/** Fetch Fira Code the first time something uses the Mono font (nobody else downloads it). */
+function loadMono() {
+  if (monoRequested || typeof document === 'undefined') return
+  monoRequested = true
+  const link = document.createElement('link')
+  link.rel = 'stylesheet'
+  link.href = 'https://fonts.googleapis.com/css2?family=Fira+Code:wght@300..700&display=swap'
+  document.head.appendChild(link)
+}
+
+/** Font CSS for an item (with ligatures turned on for Mono). */
+export function fontCss(kind: FontKind | undefined): { fontFamily?: string; fontVariantLigatures?: string; fontFeatureSettings?: string } {
+  if (!kind) return {}
+  if (kind === 'mono') {
+    loadMono()
+    return { fontFamily: FONT_STACK.mono, fontVariantLigatures: 'contextual common-ligatures', fontFeatureSettings: '"calt" 1, "liga" 1' }
+  }
+  return { fontFamily: FONT_STACK[kind] }
 }

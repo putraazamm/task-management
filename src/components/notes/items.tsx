@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from
 import clsx from 'clsx'
 import { getStroke } from 'perfect-freehand'
 import { RichEdit, RichText } from './RichText'
-import { FONT_STACK, type Mark } from '../../lib/rich'
+import { fontCss, type Mark } from '../../lib/rich'
 import { imageUrl, type CellStyle, type InkColor, type ItemData, type NoteItem, type StickyColor, type TextSize } from '../../lib/notes'
 
 // ---------- palette ----------
@@ -31,7 +31,7 @@ export const TEXT_PX: Record<TextSize, number> = { s: 14, m: 18, l: 28, xl: 44 }
 
 export const inkOf = (d: ItemData) => INK[(d.color as InkColor) ?? 'ink'] ?? INK.ink
 const textOf = (d: ItemData, fallback: string) => (d.textColor ? INK[d.textColor] : fallback)
-const fontOf = (d: ItemData) => (d.font ? FONT_STACK[d.font] : undefined)
+const fontOf = (d: ItemData) => fontCss(d.font)
 
 /** A cell range in a table, corners in any order */
 export interface CellRange {
@@ -144,7 +144,7 @@ function TextItem({ item, editing, onText, onMeasure, onEndEdit }: ItemViewProps
     color: inkOf(item.data),
     fontWeight: size >= 28 ? 650 : 450,
     letterSpacing: size >= 28 && item.data.font !== 'mono' ? '-0.02em' : undefined,
-    fontFamily: fontOf(item.data),
+    ...fontOf(item.data),
   }
   const ref = useMeasure(onMeasure, [item.data.text, item.data.size, item.data.font, item.w, editing])
   return (
@@ -159,7 +159,7 @@ function TextItem({ item, editing, onText, onMeasure, onEndEdit }: ItemViewProps
 }
 
 function StickyItem({ item, editing, onText, onEndEdit }: ItemViewProps) {
-  const style = { fontSize: 17, lineHeight: 1.35, color: textOf(item.data, '#1d1d1f'), fontFamily: fontOf(item.data) }
+  const style = { fontSize: 17, lineHeight: 1.35, color: textOf(item.data, '#1d1d1f'), ...fontOf(item.data) }
   return (
     <div
       className="size-full overflow-hidden rounded-[6px] p-4 shadow-[0_1px_2px_rgba(0,0,0,0.12),0_6px_16px_rgba(0,0,0,0.10)]"
@@ -216,7 +216,7 @@ function ShapeItem({ item, editing, onText, onEndEdit }: ItemViewProps) {
   const w = Math.max(item.w, 1)
   const h = Math.max(item.h, 1)
   // On a pastel fill, default to dark words so they stay readable in dark mode too.
-  const style = { fontSize: 16, lineHeight: 1.3, color: textOf(item.data, fc && fc !== 'none' ? '#1d1d1f' : 'var(--ink)'), fontFamily: fontOf(item.data) }
+  const style = { fontSize: 16, lineHeight: 1.3, color: textOf(item.data, fc && fc !== 'none' ? '#1d1d1f' : 'var(--ink)'), ...fontOf(item.data) }
   return (
     <div className="relative size-full">
       <svg className="absolute inset-0 overflow-visible" width={w} height={h} aria-hidden>
@@ -298,7 +298,7 @@ function TableItem({ item, editing, readOnly, cell, range, onCell, onRows, onMea
   }
 
   return (
-    <div ref={ref} className="overflow-hidden rounded-[10px] bg-[var(--card)] shadow-[0_0_0_1px_var(--line),0_4px_14px_rgba(0,0,0,0.06)]" style={{ fontFamily: fontOf(item.data) }}>
+    <div ref={ref} className="overflow-hidden rounded-[10px] bg-[var(--card)] shadow-[0_0_0_1px_var(--line),0_4px_14px_rgba(0,0,0,0.06)]" style={fontOf(item.data)}>
       <div className="grid" style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}>
         {rows.map((row, r) =>
           row.map((v, c) => {
