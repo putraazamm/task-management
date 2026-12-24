@@ -7,6 +7,7 @@ import { applyAppearance, savedAppearance, type Appearance, type BackgroundPref,
 import { supabase } from '../lib/supabase'
 import { SHORTCUTS } from '../lib/shortcuts'
 import { Avatar } from './Avatar'
+import { RevealButton, useReveal } from './RevealButton'
 import { AccountSwitcher } from './AccountSwitcher'
 import { useSavedAccounts } from '../lib/accounts'
 import { CloseButton } from './Sheet'
@@ -728,19 +729,23 @@ function InputRow({
   maxLength?: number
 }) {
   const id = useId()
+  const isPassword = type === 'password'
+  const reveal = useReveal()
   return (
-    <div className="flex min-h-11 items-center gap-4 px-4 focus-within:bg-control/50">
+    <div className={clsx('flex min-h-11 items-center gap-4 px-4 focus-within:bg-control/50', isPassword && 'pr-1.5')}>
       <label htmlFor={id} className="w-32 shrink-0 text-[15px] text-ink-2">
         {label}
       </label>
       <input
         id={id}
-        type={type}
+        type={isPassword ? reveal.type : type}
         value={value}
         onChange={(e) => onChange(e.target.value)}
         className="min-w-0 flex-1 bg-transparent py-2.5 text-right text-[15px] text-ink outline-none placeholder:text-ink-3"
+        {...(isPassword ? { spellCheck: false, autoCapitalize: 'none', autoCorrect: 'off' } : {})}
         {...rest}
       />
+      {isPassword && <RevealButton shown={reveal.shown} onToggle={reveal.toggle} />}
     </div>
   )
 }

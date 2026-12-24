@@ -7,6 +7,7 @@ import { switchTo, useSavedAccounts } from '../lib/accounts'
 import { AccountRow } from './AccountSwitcher'
 import { toast } from './Toaster'
 import { markIntroForRedirect } from './WelcomeIntro'
+import { RevealButton, useReveal } from './RevealButton'
 
 const MIN_PASSWORD = 8
 
@@ -173,15 +174,13 @@ export function Login({
                 <form onSubmit={submit} className="space-y-3">
                   <div className={fieldGroup}>
                     <input type="email" required autoComplete="email" placeholder="Email" aria-label="Email" value={email} onChange={(e) => setEmail(e.target.value)} className={field} />
-                    <input
-                      type="password"
+                    <PasswordField
                       required
                       autoComplete="current-password"
                       placeholder="Password"
                       aria-label="Password"
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
-                      className={field}
                     />
                   </div>
                   <ErrorText error={error} />
@@ -405,8 +404,8 @@ function RecoveryCodeForm({
           />
         </div>
         <div className={fieldGroup}>
-          <input type="password" required autoComplete="new-password" placeholder={`New password (${MIN_PASSWORD}+ characters)`} aria-label="New password" value={next} onChange={(e) => setNext(e.target.value)} className={field} />
-          <input type="password" required autoComplete="new-password" placeholder="Repeat new password" aria-label="Repeat new password" value={confirm} onChange={(e) => setConfirm(e.target.value)} className={field} />
+          <PasswordField required autoComplete="new-password" placeholder={`New password (${MIN_PASSWORD}+ characters)`} aria-label="New password" value={next} onChange={(e) => setNext(e.target.value)} />
+          <PasswordField required autoComplete="new-password" placeholder="Repeat new password" aria-label="Repeat new password" value={confirm} onChange={(e) => setConfirm(e.target.value)} />
         </div>
         <ErrorText error={error} />
         <button type="submit" disabled={busy || !email.trim() || !code.trim() || !next || !confirm} className={primary}>
@@ -461,8 +460,8 @@ export function NewPassword({ onDone }: { onDone: () => void }) {
         </div>
         <form onSubmit={submit} className="space-y-3">
           <div className={fieldGroup}>
-            <input type="password" required autoFocus autoComplete="new-password" placeholder={`New password (${MIN_PASSWORD}+ characters)`} aria-label="New password" value={next} onChange={(e) => setNext(e.target.value)} className={field} />
-            <input type="password" required autoComplete="new-password" placeholder="Repeat new password" aria-label="Repeat new password" value={confirm} onChange={(e) => setConfirm(e.target.value)} className={field} />
+            <PasswordField required autoFocus autoComplete="new-password" placeholder={`New password (${MIN_PASSWORD}+ characters)`} aria-label="New password" value={next} onChange={(e) => setNext(e.target.value)} />
+            <PasswordField required autoComplete="new-password" placeholder="Repeat new password" aria-label="Repeat new password" value={confirm} onChange={(e) => setConfirm(e.target.value)} />
           </div>
           <ErrorText error={error} />
           <button type="submit" disabled={busy || !next || !confirm} className={primary}>
@@ -499,6 +498,17 @@ export function Splash({ message }: { message?: string }) {
         />
         {message && <p className="text-[14px]">{message}</p>}
       </motion.div>
+    </div>
+  )
+}
+
+/** A password field with an eye button to show what you've typed. */
+function PasswordField(props: Omit<React.InputHTMLAttributes<HTMLInputElement>, 'type' | 'className'>) {
+  const { type, shown, toggle } = useReveal()
+  return (
+    <div className="relative flex items-center">
+      <input {...props} type={type} spellCheck={false} autoCapitalize="none" autoCorrect="off" className={clsx(field, 'pr-12')} />
+      <RevealButton shown={shown} onToggle={toggle} className="absolute right-1.5" />
     </div>
   )
 }
